@@ -1,5 +1,6 @@
 import gc
 import queue
+import random
 import select
 import socket
 import struct
@@ -154,7 +155,10 @@ def test_runonce_relays_on_descriptors_above_fd_setsize(above_fd_setsize):
         b_peer.close()
 
 
-def test_mux_callback_on_descriptors_above_fd_setsize(above_fd_setsize):
+def test_mux_callback_on_descriptors_above_fd_setsize(
+        above_fd_setsize, monkeypatch):
+    monkeypatch.setattr(ssnet, 'time', FakeClock())
+
     def packet(cmd, data):
         return struct.pack('!ccHHH', b'S', b'S', 0, cmd, len(data)) + data
 
@@ -170,7 +174,7 @@ def test_mux_callback_on_descriptors_above_fd_setsize(above_fd_setsize):
             mux.callback(None)
         theirs.settimeout(5)
         expected = (packet(ssnet.CMD_PING, b'chicken') +
-                    packet(ssnet.CMD_PONG, b'hi'))
+                    packet(ssnet.CMD_PONG, b'hi 100.000000'))
         received = b''
         while len(received) < len(expected):
             received += theirs.recv(64)
@@ -400,19 +404,32 @@ def clocked_mux(monkeypatch):
         f.close()
 
 
-def round_trip(mux, clock, rtt):
-    """Fill the window, send the PING and answer it after rtt seconds."""
-    mux.fullness = mux.window + 1
+def pong(mux, data, way_back=0.0):
+    """Answer a PING. The peer's clock runs 1000 s ahead of ours."""
+    there = ssnet.time.monotonic() - way_back + 1000
+    mux.got_packet(0, ssnet.CMD_PONG, b'%s %.6f' % (data, there))
+
+
+def ping(mux, amount=None):
+    """Send data until a PING goes out behind it and return its payload."""
+    seq = mux.seq
+    mux.fullness += mux.window // 4 if amount is None else amount
     mux.check_fullness()
-    assert mux.too_full
+    assert mux.seq == seq + 1
+    return b'rt%d' % mux.seq
+
+
+def round_trip(mux, clock, rtt):
+    """Send a PING behind a full window and answer it after rtt seconds."""
+    data = ping(mux, mux.window)
     clock.now += rtt
-    mux.got_packet(0, ssnet.CMD_PONG, b'rttest')
+    pong(mux, data)
 
 
 def warm_up(mux, clock):
     """Measure a 50 ms idle round trip, then grow the window to 16x."""
     clock.now += 0.05
-    mux.got_packet(0, ssnet.CMD_PONG, b'chicken')
+    pong(mux, b'chicken')
     for _ in range(4):
         round_trip(mux, clock, 0.05)
     assert mux.window == 16 * ssnet.LATENCY_BUFFER_SIZE
@@ -422,11 +439,11 @@ def test_latency_window_grows_while_round_trips_stay_short(clocked_mux):
     mux, clock = clocked_mux
     assert mux.window == ssnet.LATENCY_BUFFER_SIZE
     clock.now += 0.05
-    mux.got_packet(0, ssnet.CMD_PONG, b'chicken')
+    pong(mux, b'chicken')
     assert mux.min_rtt == pytest.approx(0.05)
     assert mux.window == ssnet.LATENCY_BUFFER_SIZE  # idle PING: no change
 
-    round_trip(mux, clock, 0.05 + ssnet.LATENCY_TARGET / 2)
+    round_trip(mux, clock, 0.05 + ssnet.LATENCY_TARGET / 4)
     assert mux.window == 2 * ssnet.LATENCY_BUFFER_SIZE
     for _ in range(20):
         round_trip(mux, clock, 0.05)
@@ -456,7 +473,7 @@ def test_latency_window_rides_out_jitter(clocked_mux):
     for _ in range(10):  # two of every three round trips are too slow
         round_trip(mux, clock, 0.05 + 3 * ssnet.LATENCY_TARGET)
         round_trip(mux, clock, 0.05 + 3 * ssnet.LATENCY_TARGET)
-        round_trip(mux, clock, 0.05 + ssnet.LATENCY_TARGET / 2)
+        round_trip(mux, clock, 0.05 + ssnet.LATENCY_TARGET / 4)
     assert mux.window > window
 
 
@@ -469,45 +486,169 @@ def test_latency_window_halves_at_once_when_far_too_slow(clocked_mux):
     assert mux.window == 4 * ssnet.LATENCY_BUFFER_SIZE
 
 
-def test_latency_window_holds_back_data_until_it_is_full(clocked_mux):
+def test_latency_window_doubles_only_while_the_queue_stays_short(clocked_mux):
+    """Doubling the window about doubles the queue: leave room for that."""
+    mux, clock = clocked_mux
+    warm_up(mux, clock)
+    window = mux.window
+    round_trip(mux, clock, 0.05 + 0.75 * ssnet.LATENCY_TARGET)
+    assert mux.window == window
+    round_trip(mux, clock, 0.05 + 0.4 * ssnet.LATENCY_TARGET)
+    assert mux.window == 2 * window
+
+
+def test_latency_window_changes_once_per_round_trip(clocked_mux):
+    """Only PINGs sent behind a full new window measured it."""
+    mux, clock = clocked_mux
+    warm_up(mux, clock)
+    window = mux.window
+    mux.fullness += mux.window
+    early = [ping(mux) for _ in range(3)]
+    clock.now += 0.05
+    pong(mux, early[0])
+    assert mux.window == 2 * window
+    early = early[1:] + [ping(mux) for _ in range(3)]  # under a new window
+    for data in early:
+        pong(mux, data)
+    assert mux.window == 2 * window
+
+    mux.fullness += mux.window
+    late = [ping(mux) for _ in range(3)]
+    clock.now += 0.05 + 5 * ssnet.LATENCY_TARGET
+    for data in late:
+        pong(mux, data)
+    assert mux.window == window  # halved once, not three times
+
+
+def test_latency_window_takes_one_sample_per_round_trip(clocked_mux):
+    """PINGs a quarter window apart share a round trip, and its jitter."""
+    mux, clock = clocked_mux
+    warm_up(mux, clock)
+    window = mux.window
+    mux.fullness += mux.window
+    pings = [ping(mux) for _ in range(ssnet.LATENCY_SAMPLES)]
+    clock.now += 0.05 + 2 * ssnet.LATENCY_TARGET
+    for data in pings:
+        pong(mux, data)
+    assert sum(queued > 0.05 for queued in mux.recent) == 1
+    assert mux.window == window  # one slow round trip may be jitter
+
+
+def test_mux_packets_shrink_with_the_window(clocked_mux):
+    mux, clock = clocked_mux
+    wrapper = ssnet.MuxWrapper(mux, 1)
+    assert wrapper.uwrite(b'x' * 100000) == ssnet.MAX_PACKET_DATA
+    mux.acked = mux.fullness
+    mux.check_fullness()
+    assert wrapper.uwrite(b'x' * 100000) == mux.window // 4
+    mux.window = ssnet.LATENCY_BUFFER_MAX
+    mux.acked = mux.fullness
+    mux.check_fullness()
+    assert wrapper.uwrite(b'x' * 100000) == ssnet.MAX_PACKET_DATA
+
+
+def test_mux_without_latency_control_never_holds_back_data():
+    """--no-latency-control: no window, even after the initial PONG."""
+    ours, theirs = socket.socketpair()
+    mux = ssnet.Mux(ours.makefile('rb', buffering=0),
+                    ours.makefile('wb', buffering=0), latency_control=False)
+    try:
+        wrapper = ssnet.MuxWrapper(mux, 1)
+        for _ in range(4):  # several windows before the initial PONG
+            assert wrapper.uwrite(b'x' * 100000) == ssnet.MAX_PACKET_DATA
+            mux.check_fullness()
+        pong(mux, b'chicken')
+        mux.check_fullness()
+        assert not mux.too_full
+        assert wrapper.uwrite(b'x' * 100000) == ssnet.MAX_PACKET_DATA
+        assert list(mux.pings) == [] and mux.seq == 0  # no PINGs sent
+    finally:
+        for s in (mux.rfile, mux.wfile, ours, theirs):
+            s.close()
+
+
+def test_latency_window_keeps_sending_while_pings_are_in_flight(clocked_mux):
     mux, clock = clocked_mux
     mux.window = 4 * ssnet.LATENCY_BUFFER_SIZE
-    mux.fullness = mux.window
-    mux.check_fullness()
-    assert not mux.too_full
-    mux.fullness += 1
+    quarter = mux.window // 4
+    pings = [ping(mux, quarter) for _ in range(3)]
+    assert not mux.too_full  # three quarters in flight, PINGs unanswered
+    pings.append(ping(mux, quarter))
+    assert mux.too_full  # a full window (plus the PINGs) in flight
+    pong(mux, pings[0])
+    assert not mux.too_full  # the first quarter arrived
+    assert mux.acked >= quarter
+    mux.fullness = mux.acked + mux.window + 1
     mux.check_fullness()
     assert mux.too_full
+    for data in pings[1:]:
+        pong(mux, data)
+    assert not mux.too_full
+    assert mux.fullness > 5 * quarter  # never reset
+
+
+def test_latency_pings_go_out_between_packets(clocked_mux):
+    """Many channels can send more than a window in one round. A PING still
+    follows each quarter window, so the link does not idle waiting for one.
+    too_full changes only between rounds, so every channel gets its turn."""
+    mux, clock = clocked_mux
+    mux.window = 4 * ssnet.LATENCY_BUFFER_SIZE
+    mux.check_fullness()
+    wrappers = [ssnet.MuxWrapper(mux, ch) for ch in range(1, 11)]
+    for w in wrappers:
+        assert w.uwrite(b'x' * 100000) == mux.window // 4
+    cmds = [struct.unpack('!ccHHH', p[:ssnet.HDR_LEN])[3]
+            for p in mux.outbuf[1:]]
+    assert cmds == [ssnet.CMD_TCP_DATA, ssnet.CMD_PING] * 10
+    assert not mux.too_full
+    mux.check_fullness()
+    assert mux.too_full
+
+
+def test_latency_window_sends_no_pings_while_idle(clocked_mux):
+    mux, clock = clocked_mux
+    mux.window = 1  # even a window too small to split in quarters
+    mux.check_fullness()  # behind the initial PING's bytes
+    queued = len(mux.outbuf)
+    for _ in range(10):
+        mux.check_fullness()
+    assert len(mux.outbuf) == queued
+    for data in list(mux.pings):
+        pong(mux, data)
+    mux.check_fullness()
+    assert len(mux.outbuf) == queued  # answers need no new PING
+    assert not mux.too_full
 
 
 def test_latency_window_ignores_unexpected_pongs(clocked_mux):
     mux, clock = clocked_mux
+    mux.fullness = mux.window + 1
+    mux.check_fullness()
+    assert mux.too_full
     clock.now += 0.05
-    mux.got_packet(0, ssnet.CMD_PONG, b'rttest')  # no such PING in flight
-    mux.got_packet(0, ssnet.CMD_PONG, b'chicken')
-    mux.got_packet(0, ssnet.CMD_PONG, b'chicken')  # answered twice
+    pong(mux, b'rttest')  # no such PING in flight
+    pong(mux, b'rt99')
+    pong(mux, b'chicken')
+    pong(mux, b'chicken')  # answered twice
     assert mux.window == ssnet.LATENCY_BUFFER_SIZE
     assert mux.min_rtt == pytest.approx(0.05)
+    assert mux.too_full
+    assert mux.acked == 0
 
 
-def test_latency_window_sends_one_rttest_at_a_time(clocked_mux):
-    """The initial PING's PONG must not end the wait for an rttest one."""
+def test_initial_pong_does_not_end_the_wait(clocked_mux):
+    """The initial PING went out before the data, so it acks none of it."""
     mux, clock = clocked_mux
     mux.fullness = mux.window + 1
     mux.check_fullness()  # sent right behind the initial PING
-    queued = len(mux.outbuf)
     clock.now += 0.05
-    mux.got_packet(0, ssnet.CMD_PONG, b'chicken')
+    pong(mux, b'chicken')
     assert mux.too_full
-    assert mux.fullness > mux.window
-    mux.check_fullness()
-    assert len(mux.outbuf) == queued  # no second PING
     clock.now += 0.01
-    mux.got_packet(0, ssnet.CMD_PONG, b'rttest')
+    pong(mux, b'rt1')
     assert mux.min_rtt == pytest.approx(0.05)
     assert mux.window == 2 * ssnet.LATENCY_BUFFER_SIZE
     assert not mux.too_full
-    assert mux.fullness == 0
 
 
 def test_mux_flush_writes_until_the_pipe_is_full():
@@ -572,7 +713,7 @@ def test_mux_drops_a_udp_datagram_that_does_not_fit_in_a_packet():
 def test_muxwrapper_packet_size(monkeypatch):
     a, b = socket.socketpair()
     mux = ssnet.Mux(a.makefile('rb', buffering=0),
-                    a.makefile('wb', buffering=0))
+                    a.makefile('wb', buffering=0), latency_control=False)
     try:
         wrapper = ssnet.MuxWrapper(mux, 1)
         assert wrapper.uwrite(b'x' * 100000) == ssnet.MAX_PACKET_DATA
@@ -683,3 +824,93 @@ def test_muxwrapper_del_after_failed_init(monkeypatch):
     finally:
         r.close()
         w.close()
+
+
+@pytest.mark.parametrize('seed', range(20))
+def test_latency_window_never_stalls_without_a_ping_in_flight(
+        clocked_mux, seed):
+    """Whenever data waits, a PING behind it is on its way."""
+    mux, clock = clocked_mux
+    rng = random.Random(seed)
+    for _ in range(2000):
+        action = rng.random()
+        if action < 0.5:
+            mux.fullness += rng.choice(
+                [0, 1, rng.randrange(mux.window), 2 * mux.window])
+        elif mux.pings:
+            data = rng.choice(list(mux.pings))
+            clock.now += rng.choice([0.01, 0.05, 0.05, 0.2, 1.0])
+            pong(mux, data)
+        mux.check_fullness()
+        if mux.too_full:
+            assert any(at > mux.acked for _, at, _ in mux.pings.values())
+        assert ssnet.LATENCY_BUFFER_SIZE <= mux.window
+        assert mux.window <= ssnet.LATENCY_BUFFER_MAX
+
+
+def test_pong_answers_ping_with_its_payload_and_the_time(clocked_mux):
+    mux, clock = clocked_mux
+    del mux.outbuf[:]
+    mux.got_packet(0, ssnet.CMD_PING, b'rt7')
+    assert mux.outbuf == [struct.pack('!ccHHH', b'S', b'S', 0,
+                                      ssnet.CMD_PONG, 14) + b'rt7 100.000000']
+
+
+def both_ways(mux, clock, there, back):
+    """A round trip while the peer is sending bulk data, too."""
+    data = ping(mux, mux.window)
+    mux.received += 10 * ssnet.LATENCY_IDLE
+    clock.now += there + back
+    pong(mux, data, back)
+
+
+def test_latency_window_ignores_the_queue_on_the_way_back(clocked_mux):
+    """That one is the peer's to shorten. If both ends reacted to it, the
+    one with the smaller window could never catch up."""
+    mux, clock = clocked_mux
+    clock.now += 0.05
+    pong(mux, b'chicken', 0.025)
+    for _ in range(3):
+        both_ways(mux, clock, 0.025, 0.025 + 2 * ssnet.LATENCY_TARGET)
+    assert mux.window == 8 * ssnet.LATENCY_BUFFER_SIZE
+    for _ in range(ssnet.LATENCY_SAMPLES):
+        both_ways(mux, clock, 0.025 + 2 * ssnet.LATENCY_TARGET, 0.025)
+    assert mux.window == 4 * ssnet.LATENCY_BUFFER_SIZE
+    # a slow uplink's own queue does not hold back the download
+    both_ways(mux, clock, 0.025, 0.025 + 10 * ssnet.LATENCY_TARGET)
+    assert mux.window == 8 * ssnet.LATENCY_BUFFER_SIZE
+    # far too slow in total: do not trust the split
+    both_ways(mux, clock, 0.025, 0.025 + 17 * ssnet.LATENCY_TARGET)
+    assert mux.window == 4 * ssnet.LATENCY_BUFFER_SIZE
+
+
+def test_latency_window_grows_only_when_it_held_data_back(clocked_mux):
+    """A steady stream below the link's speed says nothing about how much
+    more would fit, and the next bulk transfer would fill ssh's buffers."""
+    mux, clock = clocked_mux
+    warm_up(mux, clock)
+    window = mux.window
+    for _ in range(100):
+        data = ping(mux)  # a quarter window, answered before the next one
+        assert not mux.too_full
+        clock.now += 0.05
+        pong(mux, data)
+    assert mux.window == window
+    round_trip(mux, clock, 0.05)
+    assert mux.window == 2 * window
+
+
+@pytest.mark.parametrize('drift', [-0.001, 0.001])
+def test_latency_window_follows_drifting_clocks(clocked_mux, drift):
+    """Bulk data one way keeps a queue for hours. The clocks may drift apart
+    by more than that meanwhile."""
+    mux, clock = clocked_mux
+    warm_up(mux, clock)
+    window = mux.window
+    for i in range(1000):
+        data = ping(mux, mux.window)
+        clock.now += 0.05 + 0.75 * ssnet.LATENCY_TARGET
+        pong(mux, data, 0.025 + i * drift)
+        assert mux.recent[-1] == pytest.approx(0.75 * ssnet.LATENCY_TARGET,
+                                               abs=1e-5)
+    assert mux.window == window
