@@ -142,6 +142,18 @@ nameserver 2404:6800:4004:80c::4
     ]
 
 
+def test_resolvconf_nameservers_non_utf8(tmp_path):
+    resolv_conf = tmp_path / "resolv.conf"
+    resolv_conf.write_bytes(b"# Netzwerkger\xe4t\nnameserver 192.168.1.1\n")
+
+    def fake_open(path, *args, **kwargs):
+        return open(resolv_conf, *args, **kwargs)
+
+    with patch('sshuttle.helpers.open', create=True, side_effect=fake_open):
+        ns = sshuttle.helpers.resolvconf_nameservers(False)
+    assert ns == [(AF_INET, u'192.168.1.1')]
+
+
 @patch('sshuttle.helpers.open', create=True)
 def test_get_random_nameserver(mock_open):
     mock_open.return_value = io.StringIO(u"""

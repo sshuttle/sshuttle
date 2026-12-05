@@ -101,10 +101,12 @@ def resolvconf_nameservers(systemd_resolved):
     for f in files:
         this_file_nsservers = []
         try:
-            for line in open(f):
-                words = line.lower().split()
-                if len(words) >= 2 and words[0] == 'nameserver':
-                    this_file_nsservers.append(family_ip_tuple(words[1]))
+            with open(f, errors='replace') as fh:
+                for line in fh:
+                    words = line.lower().split()
+                    if len(words) >= 2 and words[0] == 'nameserver':
+                        this_file_nsservers.append(
+                            family_ip_tuple(words[1]))
             debug2("Found DNS servers in %s: %s" %
                    (f, [n[1] for n in this_file_nsservers]))
             nsservers += this_file_nsservers
