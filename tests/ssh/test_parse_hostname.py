@@ -1,0 +1,71 @@
+from unittest.mock import Mock, patch
+
+import pytest
+
+from sshuttle import ssh
+
+
+def parse_hostname_with_ssh_config(remotename, ssh_config, jump_config=None):
+    """
+    Runs parse_hostname() with a fake 'ssh -G': ssh_config is printed for
+    the remote, jump_config (a dict by host name) for a jump host. A jump
+    host is looked up as user@host when -l is given. One without an entry
+    gets its name back and the port from -p, or 22.
+    """
+    jump_config = jump_config or {}
+
+    def run(args, **kwargs):
+        host = args[-1]
+        if host == remotename:
+            return Mock(returncode=0, stdout=ssh_config)
+        if '-l' in args:
+            host = args[args.index('-l') + 1] + '@' + host
+        port = args[args.index('-p') + 1] if '-p' in args else '22'
+        stdout = jump_config.get(
+            host, "hostname %s\nport %s\n" % (host.split('@')[-1], port))
+        return Mock(returncode=0, stdout=stdout)
+
+    with patch.object(ssh.ssubprocess, "run", side_effect=run):
+        return ssh.parse_hostname(remotename)
+
+
+def test_no_proxyjump():
+    assert parse_hostname_with_ssh_config(
+        "target", "hostname 192.0.2.1\nport 2200\n") == \
+        ("192.0.2.1", None, None, 2200)
+
+
+# ssh connects to the first ProxyJump hop itself, so that is the
+# connection that has to be excluded, using that hop's port.
+@pytest.mark.parametrize("proxyjump, proxy_host, port", [
+    ("jump", "jump", 22),
+    ("user@jump:2222", "jump", 2222),
+    ("[192.0.2.5]:2222", "192.0.2.5", 2222),
+    ("[2001:db8::5]:2222", "2001:db8::5", 2222),
+    ("first:2222,user@second:2200", "first", 2222),
+    ("user@[2001:db8::5],[192.0.2.6]:2200", "2001:db8::5", 22),
+    ("ssh://user@first:2222,second", "first", 2222),
+])
+def test_proxyjump(proxyjump, proxy_host, port):
+    assert parse_hostname_with_ssh_config(
+        "target",
+        "hostname target\nport 2200\nproxyjump %s\n" % proxyjump) == \
+        ("target", proxy_host, None, port)
+
+
+# The jump host can be an alias with its own HostName and Port.
+def test_proxyjump_host_block():
+    assert parse_hostname_with_ssh_config(
+        "target",
+        "hostname target\nport 2200\nproxyjump bastion\n",
+        {"bastion": "hostname 192.0.2.7\nport 2222\n"}) == \
+        ("target", "192.0.2.7", None, 2222)
+
+
+# A Match block for the jump user can change the jump host's port.
+def test_proxyjump_user():
+    assert parse_hostname_with_ssh_config(
+        "target",
+        "hostname target\nport 2200\nproxyjump alice@bastion\n",
+        {"alice@bastion": "hostname bastion\nport 2201\n"}) == \
+        ("target", "bastion", None, 2201)
