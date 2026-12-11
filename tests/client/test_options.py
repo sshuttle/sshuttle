@@ -126,6 +126,15 @@ def test_parse_subnetport_ip6_with_mask_and_port():
             == [(socket.AF_INET6, ip, 16, 80, 90)]
 
 
+def test_parse_subnetport_ip6_dotted_quad():
+    assert sshuttle.options.parse_subnetport('::ffff:10.0.0.1') \
+        == [(socket.AF_INET6, '::ffff:10.0.0.1', 128, 0, 0)]
+    assert sshuttle.options.parse_subnetport('64:ff9b::192.0.2.0/120') \
+        == [(socket.AF_INET6, '64:ff9b::c000:200', 120, 0, 0)]
+    assert sshuttle.options.parse_subnetport('[64:ff9b::192.0.2.0/120]:80') \
+        == [(socket.AF_INET6, '64:ff9b::c000:200', 120, 80, 80)]
+
+
 def test_parse_subnetport_port_out_of_range():
     assert sshuttle.options.parse_subnetport('10.0.0.0/8:1-65535') \
         == [(socket.AF_INET, '10.0.0.0', 8, 1, 65535)]
