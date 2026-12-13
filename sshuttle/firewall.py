@@ -29,7 +29,10 @@ def rewrite_etc_hosts(hostmap, port):
     old_content = ''
     st = None
     try:
-        old_content = open(HOSTSFILE).read()
+        # surrogateescape round-trips bytes that aren't valid in the
+        # locale's encoding, so the rest of the file is kept as it was.
+        with open(HOSTSFILE, errors='surrogateescape') as f:
+            old_content = f.read()
         st = os.stat(HOSTSFILE)
     except IOError as e:
         if e.errno == errno.ENOENT:
@@ -43,7 +46,7 @@ def rewrite_etc_hosts(hostmap, port):
             # file is locked - performing non-atomic copy
             shutil.copyfile(HOSTSFILE, BAKFILE)
     tmpname = "%s.%d.tmp" % (HOSTSFILE, port)
-    f = open(tmpname, 'w')
+    f = open(tmpname, 'w', errors='surrogateescape')
     for line in old_content.rstrip().split('\n'):
         if line.find(APPEND) >= 0:
             continue

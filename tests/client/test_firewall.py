@@ -89,6 +89,22 @@ def test_rewrite_etc_hosts_no_overwrite(mock_link, mock_rename, tmpdir):
     test_rewrite_etc_hosts(tmpdir)
 
 
+def test_rewrite_etc_hosts_non_utf8(tmpdir):
+    orig = b"# Netzwerkger\xe4t\n1.2.3.3 existing\n"
+    hosts = tmpdir.join("hosts")
+    hosts.write_binary(orig)
+
+    with patch('sshuttle.firewall.HOSTSFILE', new=str(hosts)):
+        sshuttle.firewall.rewrite_etc_hosts({'myhost': '1.2.3.4'}, 10)
+    content = hosts.read_binary()
+    assert content.startswith(orig)
+    assert b'1.2.3.4 myhost' in content
+
+    with patch('sshuttle.firewall.HOSTSFILE', new=str(hosts)):
+        sshuttle.firewall.restore_etc_hosts({'myhost': '1.2.3.4'}, 10)
+    assert hosts.read_binary() == orig
+
+
 def test_subnet_weight():
     subnets = [
         (AF_INET, 16, 0, '192.168.0.0', 0, 0),
