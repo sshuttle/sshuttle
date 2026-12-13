@@ -444,6 +444,9 @@ def main(latency_control, latency_buffer_size, auto_hosts, to_nameserver,
         def udp_open(channel, data):
             debug2('Incoming UDP open.')
             family = int(data)
+            # As in new_channel(), the client's AF_INET6 may not be ours.
+            if family != socket.AF_INET:
+                family = socket.AF_INET6
             mux.channels[channel] = lambda cmd, data: udp_req(channel, cmd,
                                                               data)
             if channel in udphandlers:

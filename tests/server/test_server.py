@@ -236,3 +236,44 @@ def test_server_survives_running_out_of_file_descriptors(opening, monkeypatch):
     assert not server.is_alive()
     ours.close()
     theirs.close()
+
+
+def test_server_opens_udp_channel_with_another_platforms_af_inet6(monkeypatch):
+    """UDP_OPEN carries the client's AF_INET6, which is 10 on Linux, 30 on
+    macOS and 28 on FreeBSD, so the server can't use that number as it is."""
+    try:
+        service = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
+        service.bind(('::1', 0))
+    except OSError:
+        pytest.skip("IPv6 unavailable on this host")
+    service.settimeout(5)
+    port = service.getsockname()[1]
+    client_af_inet6 = 10 if socket.AF_INET6 != 10 else 30
+    monkeypatch.setattr(sshuttle.helpers, 'logprefix',
+                        sshuttle.helpers.logprefix)
+    ours, theirs = socket.socketpair()
+    stdio = [theirs.makefile('rb', buffering=0),
+             theirs.makefile('wb', buffering=0)]
+    with patch.object(sshuttle.server.io, 'FileIO', side_effect=stdio):
+        server = threading.Thread(
+            target=sshuttle.server.main,
+            args=(False, ssnet.LATENCY_BUFFER_SIZE, False, None, False),
+            daemon=True)
+        server.start()
+        ready = (0, ssnet.CMD_ROUTES, b'')
+        assert ready in _read_packets(ours, ready)
+
+    ours.sendall(_packet(1, ssnet.CMD_UDP_OPEN, b'%d' % client_af_inet6) +
+                 _packet(1, ssnet.CMD_UDP_DATA, b'::1,%d,ping' % port))
+    data, peer = service.recvfrom(4096)
+    assert data == b'ping'
+    service.sendto(b'pong', peer)
+    reply = (1, ssnet.CMD_UDP_DATA, b'::1,%d,pong' % port)
+    assert reply in _read_packets(ours, reply)
+
+    ours.sendall(_packet(0, ssnet.CMD_EXIT))
+    server.join(5)
+    assert not server.is_alive()
+    ours.close()
+    theirs.close()
+    service.close()
