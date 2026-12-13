@@ -41,3 +41,27 @@ def test_write_host_cache_after_non_ascii_name(tmp_path):
     hostwatch.write_host_cache()
     assert (tmp_path / "hosts").read_text() == "example,10.0.0.2\n"
     assert [p.name for p in tmp_path.iterdir()] == ["hosts"]
+
+
+def test_check_etc_hosts_non_utf8(tmp_path):
+    """A byte that isn't valid UTF-8 (here in a comment) must not crash
+    hostwatch, which would end the whole sshuttle session."""
+    hosts = tmp_path / "etc_hosts"
+    hosts.write_bytes(b"# caf\xe9\n10.0.0.1 server1\n")
+    real_open = open
+
+    def fake_open(path, *args, **kwargs):
+        assert path == '/etc/hosts'
+        return real_open(hosts, *args, **kwargs)
+
+    with patch('sshuttle.hostwatch.open', create=True,
+               side_effect=fake_open), \
+            patch('sshuttle.hostwatch.check_host'):
+        hostwatch._check_etc_hosts()
+    assert hostwatch.hostnames == {"server1": "10.0.0.1"}
+
+
+def test_read_host_cache_non_utf8(tmp_path):
+    (tmp_path / "hosts").write_bytes(b"caf\xe9,10.0.0.1\nexample,10.0.0.2\n")
+    hostwatch.read_host_cache()
+    assert hostwatch.hostnames["example"] == "10.0.0.2"
