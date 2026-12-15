@@ -178,6 +178,16 @@ def test_parse_ipport_invalid_port():
         sshuttle.options.parse_ipport('[::1]:99999')
 
 
+@pytest.mark.parametrize("host", ["foo..bar", "a" * 64 + ".example"])
+def test_parse_invalid_hostname(host):
+    # getaddrinfo() raises UnicodeError, not gaierror, for an empty or
+    # too long label
+    with pytest.raises(Fatal, match='Unable to resolve address: %s' % host):
+        sshuttle.options.parse_ipport(host + ':0')
+    with pytest.raises(Fatal, match='Unable to resolve address: %s' % host):
+        sshuttle.options.parse_subnetport(host)
+
+
 @pytest.mark.parametrize("line", [
     "# whatever something",
     "  # indented comment",
@@ -411,5 +421,18 @@ def test_invalid_listen_is_a_usage_error(capsys):
         cmdline.main()
     assert excinfo.value.code == 2
     assert ("argument -l/--listen: 'foo:bar' is not a valid IP:port format"
+            in capsys.readouterr().err)
+    main.assert_not_called()
+
+
+def test_unresolvable_listen_is_a_usage_error(capsys):
+    argv = ['sshuttle', '-l', 'foo..bar:0', '-r', 'example.invalid', '0/0']
+    with patch.object(sys, 'argv', argv), \
+            patch.dict('os.environ', {}, clear=True), \
+            patch.object(client, 'main', return_value=0) as main, \
+            pytest.raises(SystemExit) as excinfo:
+        cmdline.main()
+    assert excinfo.value.code == 2
+    assert ("argument -l/--listen: Unable to resolve address: foo..bar"
             in capsys.readouterr().err)
     main.assert_not_called()

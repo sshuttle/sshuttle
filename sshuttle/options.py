@@ -66,7 +66,7 @@ def parse_subnetport(s):
 
     try:
         addrinfo = socket.getaddrinfo(host, 0, 0, socket.SOCK_STREAM)
-    except socket.gaierror:
+    except (socket.gaierror, UnicodeError):
         raise Fatal('Unable to resolve address: %s' % host)
 
     # If the address is a domain with multiple IPs and a mask is also
@@ -134,7 +134,7 @@ def parse_ipport(s):
 
     try:
         addrinfo = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
-    except socket.gaierror:
+    except (socket.gaierror, UnicodeError):
         raise Fatal('Unable to resolve address: %s' % host)
 
     if len(addrinfo) > 1:
