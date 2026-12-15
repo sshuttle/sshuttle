@@ -9,6 +9,7 @@ import sshuttle.hostwatch as hostwatch
 @pytest.fixture(autouse=True)
 def clean_state(monkeypatch, tmp_path):
     monkeypatch.setattr(hostwatch, "hostnames", {})
+    monkeypatch.setattr(hostwatch, "host_sources", {})
     monkeypatch.setattr(hostwatch, "CACHEFILE", str(tmp_path / "hosts"))
     monkeypatch.setattr(hostwatch, "SHOULD_WRITE_CACHE", False)
 
@@ -65,3 +66,61 @@ def test_read_host_cache_non_utf8(tmp_path):
     (tmp_path / "hosts").write_bytes(b"caf\xe9,10.0.0.1\nexample,10.0.0.2\n")
     hostwatch.read_host_cache()
     assert hostwatch.hostnames["example"] == "10.0.0.2"
+
+
+def test_exact_hostname_not_overwritten_by_derived_fqdn_alias(capsys):
+    hostwatch.found_host("remote1", "172.22.18.80")
+    hostwatch.found_host("remote1.net.local.org", "172.22.18.80")
+    hostwatch.found_host("remote1.data.local.org", "172.22.50.80")
+
+    assert hostwatch.hostnames == {
+        "remote1": "172.22.18.80",
+        "remote1.net.local.org": "172.22.18.80",
+        "remote1.data.local.org": "172.22.50.80",
+    }
+    assert capsys.readouterr().out.splitlines() == [
+        "remote1,172.22.18.80",
+        "remote1.net.local.org,172.22.18.80",
+        "remote1.data.local.org,172.22.50.80",
+    ]
+
+
+def test_exact_hostname_overrides_earlier_derived_alias_and_stays_pinned():
+    hostwatch.found_host("remote1.data.local.org", "172.22.50.80")
+    hostwatch.found_host("remote1.net.local.org", "172.22.18.80")
+    hostwatch.found_host("remote1", "172.22.18.80")
+    # Subsequent polls for the conflicting FQDN must not overwrite exact remote1.
+    hostwatch.found_host("remote1.data.local.org", "172.22.50.80")
+
+    assert hostwatch.hostnames == {
+        "remote1": "172.22.18.80",
+        "remote1.net.local.org": "172.22.18.80",
+        "remote1.data.local.org": "172.22.50.80",
+    }
+
+
+def test_derived_short_alias_keeps_first_fqdn_and_tracks_ip_changes():
+    hostwatch.found_host("remote1.net.local.org", "172.22.18.80")
+    hostwatch.found_host("remote1.data.local.org", "172.22.50.80")
+    assert hostwatch.hostnames["remote1"] == "172.22.18.80"
+
+    # The owning FQDN can still update the derived short alias if its IP changes.
+    hostwatch.found_host("remote1.net.local.org", "172.22.18.99")
+    assert hostwatch.hostnames["remote1"] == "172.22.18.99"
+    assert hostwatch.hostnames["remote1.net.local.org"] == "172.22.18.99"
+    assert hostwatch.hostnames["remote1.data.local.org"] == "172.22.50.80"
+
+
+def test_read_host_cache_preserves_short_hostname_and_allows_live_updates(tmp_path):
+    (tmp_path / "hosts").write_text(
+        "remote1,172.22.18.80\n"
+        "remote1.data.local.org,172.22.50.80\n"
+        "remote1.net.local.org,172.22.18.80\n"
+    )
+    hostwatch.read_host_cache()
+    assert hostwatch.hostnames["remote1"] == "172.22.18.80"
+    assert hostwatch.hostnames["remote1.data.local.org"] == "172.22.50.80"
+
+    # Live resolution can still update a cached entry if the IP changed.
+    hostwatch.found_host("remote1.net.local.org", "172.22.18.99")
+    assert hostwatch.hostnames["remote1"] == "172.22.18.99"
