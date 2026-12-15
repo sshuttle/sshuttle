@@ -43,6 +43,60 @@ sudo and ssh set up to not require passwords, in which case you won't be
 prompted at all.)
 
 
+Exclude the current LAN on macOS
+--------------------------------
+
+To forward ``10.0.0.0/8`` while keeping a trusted LAN such as
+``10.55.10.0/24`` local, use :option:`sshuttle -x`::
+
+    sshuttle -r username@sshserver -x 10.55.10.0/24 10.0.0.0/8
+
+On macOS, sshuttle builds PF rules from the requested subnets and
+exclusions. It does not import the client's routing table. The automatic
+SSH endpoint exclusion protects the connection to the server, and
+:option:`sshuttle --auto-nets` discovers routes on the server.
+
+For one trusted LAN on the default IPv4 interface, use this zsh or bash
+snippet to calculate the exclusion at launch. It uses the first IPv4
+address and converts the hexadecimal netmask to dotted decimal with Python 3.
+
+.. code-block:: bash
+    :name: macos-lan
+
+    (
+        set -eo pipefail
+        iface=$(route -n get default | awk '$1 == "interface:" {print $2; exit}')
+        [ -n "$iface" ] || exit 1
+        inet=$(ifconfig "$iface" inet | awk '$1 == "inet" {print $2, $4; exit}')
+        [ -n "$inet" ] || exit 1
+
+        target=10.0.0.0/8
+        lan=$(python3 - "$inet" "$target" <<'PY'
+    import ipaddress
+    import sys
+
+    address, hex_mask = sys.argv[1].split()
+    mask = ipaddress.IPv4Address(int(hex_mask, 16))
+    lan = ipaddress.IPv4Network(f"{address}/{mask}", strict=False)
+    target = ipaddress.IPv4Network(sys.argv[2])
+    if target.subnet_of(lan):
+        sys.exit(f"LAN {lan} covers all of {target}")
+    if lan.overlaps(target):
+        print(lan)
+    PY
+        )
+        exclude=()
+        if [ -n "$lan" ]; then
+            exclude=(-x "$lan")
+        fi
+        sshuttle -r username@sshserver "${exclude[@]}" "$target"
+    )
+
+The snippet stops if discovery fails or the LAN covers the entire ``/8``.
+A LAN outside ``10.0.0.0/8`` needs no exclusion. Rerun the snippet after
+changing networks. For additional trusted LANs, repeat :option:`sshuttle -x`.
+
+
 Usage Notes
 -----------
 That's it!  Now your local machine can access the remote network as if you
