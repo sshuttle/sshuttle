@@ -9,11 +9,12 @@ from sshuttle import __version__
 # Subnet file, supporting empty lines and hash-started comment lines
 def parse_subnetport_file(s):
     try:
-        handle = open(s, 'r')
+        handle = open(s, 'r', errors='replace')
     except OSError:
         raise Fatal('Unable to open subnet file: %s' % s)
 
-    raw_config_lines = handle.readlines()
+    with handle:
+        raw_config_lines = handle.readlines()
     subnets = []
     for _, line in enumerate(raw_config_lines):
         line = line.strip()
