@@ -257,6 +257,13 @@ def test_parse_args_ignores_blank_and_indented_comment_lines(tmp_path):
     assert opt.subnets == [[(socket.AF_INET, "10.0.0.0", 8, 0, 0)]]
 
 
+def test_parse_subnetport_file_non_utf8(tmp_path):
+    subnets = tmp_path / "subnets"
+    subnets.write_bytes(b"# Netzwerkger\xe4te\n10.0.0.0/8\n")
+    assert sshuttle.options.parse_subnetport_file(str(subnets)) \
+        == [[(socket.AF_INET, '10.0.0.0', 8, 0, 0)]]
+
+
 @patch('sshuttle.options.socket.getaddrinfo', side_effect=_mock_getaddrinfo)
 def test_parse_subnetport_host(mock_getaddrinfo):
     assert set(sshuttle.options.parse_subnetport('example.com')) \
