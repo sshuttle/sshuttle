@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.1.1](https://github.com/sshuttle/sshuttle/compare/v2.1.0...v2.1.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* don't fail on a subnet file that isn't valid UTF-8 ([#1367](https://github.com/sshuttle/sshuttle/issues/1367)) ([f7b99df](https://github.com/sshuttle/sshuttle/commit/f7b99dfb218f20091c408075cab553daeabf7b6e))
+
 ## [2.1.0](https://github.com/sshuttle/sshuttle/compare/v2.0.0...v2.1.0) (2026-12-15)
 
 
