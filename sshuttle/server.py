@@ -308,7 +308,8 @@ class UdpProxy(Handler):
             data, peer = sock.recvfrom(4096)
         except socket.error:
             _, e = sys.exc_info()[:2]
-            log('UDP recv from %r port %d: %s' % (peer[0], peer[1], e))
+            # recvfrom() failed, so there is no peer to name
+            log('UDP recv: %s' % e)
             return
         debug2('UDP response: %d bytes' % len(data))
         hdr = b("%s,%r," % (peer[0], peer[1]))
