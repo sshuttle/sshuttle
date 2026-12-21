@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from sshuttle import client
+from sshuttle import client, ssnet
 from sshuttle.methods import Features
 
 
@@ -297,6 +297,33 @@ def test_udp_done_survives_a_failed_reply_send():
 
     method.send_udp.assert_called_once()
     assert 'No route to host' in mock_log.call_args[0][0]
+
+
+@pytest.mark.parametrize("handler", ["ondns", "onaccept_udp"])
+def test_request_is_dropped_when_no_channel_is_free(handler):
+    """Like a TCP connection, a DNS request or a new UDP flow is dropped
+    when the mux has no free channel, instead of crashing the client."""
+    mux = ssnet.Mux(Mock(), Mock())
+    for chan in range(1, 1025):
+        mux.channels[chan] = Mock()
+    channels = dict(mux.channels)
+    mux.outbuf = []
+    method = Mock()
+    method.recv_udp.return_value = (
+        ('127.0.0.1', 40000), ('192.0.2.1', 53), b'query')
+    listener = Mock()
+    listener.family = socket.AF_INET
+
+    with patch.dict(client.dnsreqs, clear=True), \
+            patch.dict(client.udp_by_src, clear=True), \
+            patch('sshuttle.client.log') as mock_log:
+        getattr(client, handler)(listener, method, mux, [])
+        assert client.dnsreqs == {}
+        assert client.udp_by_src == {}
+
+    assert mux.channels == channels
+    assert mux.outbuf == []
+    assert 'too many open channels' in mock_log.call_args[0][0]
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX socket reuse semantics")

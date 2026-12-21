@@ -624,6 +624,9 @@ def onaccept_udp(listener, method, mux, handlers):
         chan, _ = udp_by_src[srcip]
     else:
         chan = mux.next_channel()
+        if not chan:
+            log('warning: too many open channels.  Discarded UDP packet.')
+            return
         mux.channels[chan] = lambda cmd, data: udp_done(
             chan, data, method, listener, dstip=srcip)
         mux.send(chan, ssnet.CMD_UDP_OPEN, b"%d" % listener.family)
@@ -661,6 +664,9 @@ def ondns(listener, method, mux, handlers):
         debug1('DNS request from %r to %r: %d bytes' %
                (srcip, dstip, len(data)))
     chan = mux.next_channel()
+    if not chan:
+        log('warning: too many open channels.  Discarded DNS request.')
+        return
     dnsreqs[chan] = now + 30
     mux.send(chan, ssnet.CMD_DNS_REQ, data)
     mux.channels[chan] = lambda cmd, data: dns_done(
