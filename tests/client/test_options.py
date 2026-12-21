@@ -317,6 +317,20 @@ def test_parse_subnetport_host_with_port(mock_getaddrinfo):
         ])
 
 
+@pytest.mark.parametrize("value, expected", [
+    ('1.1.1.1', ['1.1.1.1']),
+    ('1.1.1.1, 8.8.8.8', ['1.1.1.1', '8.8.8.8']),
+    ('1.1.1.1,', ['1.1.1.1']),
+    (',1.1.1.1 , 8.8.8.8,', ['1.1.1.1', '8.8.8.8']),
+    (',', []),
+    ('', []),
+])
+def test_parse_list_skips_empty_items(value, expected):
+    assert sshuttle.options.parse_list(value) == expected
+    args = sshuttle.options.parser.parse_args(['--ns-hosts', value])
+    assert args.ns_hosts == expected
+
+
 def test_parse_namespace():
     valid_namespaces = [
         'my_namespace',
