@@ -1086,7 +1086,8 @@ def main(listenip_v6, listenip_v4,
         )
     else:
         # Exclude remote
-        host, proxy_host, proxy_command, remote_port = ssh.parse_hostname(remotename)
+        host, proxy_host, proxy_command, remote_port = \
+            ssh.parse_hostname(remotename, ssh_cmd)
         hosts_to_exclude = []
         if proxy_command:
             debug1(
