@@ -149,7 +149,8 @@ def parse_ipport(s):
 
 def parse_list(lst):
     """Parse a comma separated string into a list."""
-    return re.split(r'[\s,]+', lst.strip()) if lst else []
+    # drop the empty items a leading or trailing comma would give
+    return [i for i in re.split(r'[\s,]+', lst) if i] if lst else []
 
 
 def parse_namespace(namespace):
