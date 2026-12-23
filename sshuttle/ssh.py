@@ -1,3 +1,4 @@
+import getopt
 import sys
 import os
 import re
@@ -30,10 +31,39 @@ def empackage(z, name, data=None):
     return b'%s\n%d\n%s' % (name.encode("ASCII"), len(content), content)
 
 
-def parse_hostname(remotename):
+# The options of ssh, as in its own getopt() call.
+SSH_OPTIONS = ("1246ACGKMNTVXYZafgknqstvxy"
+               "B:D:E:F:I:J:L:O:P:Q:R:S:W:b:c:e:i:l:m:o:p:w:")
+
+
+def ssh_config_commands(ssh_cmd):
+    """
+    Returns the commands to use for 'ssh -G' for the remote and for a jump
+    host, so that they see the options given with --ssh-cmd. ssh hands only
+    -F on to the jump host.
+
+    If --ssh-cmd runs something other than ssh, we can't know if it supports
+    -G, so plain ssh is used.
+    """
+    sshl = shlex.split(ssh_cmd) if ssh_cmd else []
+    if not sshl or os.path.basename(sshl[0]) not in ('ssh', 'ssh.exe'):
+        return ['ssh'], ['ssh']
+    try:
+        opts, _ = getopt.getopt(sshl[1:], SSH_OPTIONS)
+    except getopt.GetoptError:
+        opts = []
+    jump = [sshl[0]]
+    for opt, value in opts:
+        if opt == '-F':
+            jump += [opt, value]
+    return sshl, jump
+
+
+def parse_hostname(remotename, ssh_cmd=None):
     """
     Parse and resolve SSH remote hostname.
-    Uses 'ssh -G' to query the effective SSH configuration.
+    Uses 'ssh -G' to query the effective SSH configuration, with the options
+    from ssh_cmd (--ssh-cmd).
     Returns tuple of (remote_host, proxy_host, proxy_command, port).
     If a ProxyJump is used, port is the port of the first jump host,
     because that is where ssh connects to.
@@ -54,8 +84,9 @@ def parse_hostname(remotename):
     remote_port = None
 
     try:
+        remote_ssh, jump_ssh = ssh_config_commands(ssh_cmd)
         result = ssubprocess.run(
-            ['ssh', '-G', host],
+            remote_ssh + ['-G', host],
             capture_output=True, text=True, timeout=2)
         if result.returncode == 0:
             for line in result.stdout.split('\n'):
@@ -78,7 +109,7 @@ def parse_hostname(remotename):
         # ssh connects to the first jump host, not to the remote host. Its
         # real name and port may come from its own Host block.
         proxy_host, proxy_port = resolve_jump_host(
-            proxy_user, proxy_host, proxy_port)
+            proxy_user, proxy_host, proxy_port, jump_ssh)
         return remote_host or host, proxy_host, proxy_command, proxy_port
 
     if port is None:
@@ -90,13 +121,13 @@ def parse_hostname(remotename):
     return remote_host or host, proxy_host, proxy_command, port
 
 
-def resolve_jump_host(user, host, port):
+def resolve_jump_host(user, host, port, ssh_cmd=('ssh',)):
     """
     Returns (hostname, port) that ssh connects to for the jump host, as
     printed by 'ssh -G'. Falls back to the given host and port (or 22).
     """
     hostname = None
-    args = ['ssh', '-G']
+    args = [*ssh_cmd, '-G']
     if user:
         args += ['-l', user]
     if port is not None:

@@ -69,3 +69,28 @@ def test_proxyjump_user():
         "hostname target\nport 2200\nproxyjump alice@bastion\n",
         {"alice@bastion": "hostname bastion\nport 2201\n"}) == \
         ("target", "bastion", None, 2201)
+
+
+# 'ssh -G' has to see the same options as the real connection. ssh itself
+# hands only -F on to the jump host.
+@pytest.mark.parametrize("ssh_cmd, remote_ssh, jump_ssh", [
+    (None, ["ssh"], ["ssh"]),
+    ("ssh -p 2222", ["ssh", "-p", "2222"], ["ssh"]),
+    ("/opt/bin/ssh -v -F 'my config'",
+     ["/opt/bin/ssh", "-v", "-F", "my config"],
+     ["/opt/bin/ssh", "-F", "my config"]),
+    ("ssh -vFconfig -o Port=2222",
+     ["ssh", "-vFconfig", "-o", "Port=2222"], ["ssh", "-F", "config"]),
+    # Not ssh, so it may not know -G.
+    ("my-wrapper -p 2222", ["ssh"], ["ssh"]),
+])
+def test_ssh_cmd_options(ssh_cmd, remote_ssh, jump_ssh):
+    remote = Mock(returncode=0, stdout="hostname 192.0.2.1\nport 22\n"
+                                       "proxyjump bastion\n")
+    jump = Mock(returncode=0, stdout="hostname 192.0.2.7\nport 2222\n")
+    with patch.object(ssh.ssubprocess, "run",
+                      side_effect=[remote, jump]) as run:
+        assert ssh.parse_hostname("target", ssh_cmd) == \
+            ("192.0.2.1", "192.0.2.7", None, 2222)
+    assert [call.args[0] for call in run.call_args_list] == \
+        [remote_ssh + ["-G", "target"], jump_ssh + ["-G", "bastion"]]
