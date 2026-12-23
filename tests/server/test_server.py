@@ -144,6 +144,23 @@ def test_udpproxy_dispose_closes_its_socket():
     b.close()
 
 
+def test_udpproxy_survives_a_failed_recv():
+    """A UDP socket can report an earlier send's ICMP error on recvfrom(),
+    e.g. WSAECONNRESET on Windows. The channel stays open."""
+    h = sshuttle.server.UdpProxy.__new__(sshuttle.server.UdpProxy)
+    h.mux = Mock()
+    h.chan = 5
+    sock = Mock()
+    sock.recvfrom.side_effect = ConnectionResetError(
+        errno.ECONNRESET, 'Connection reset by peer')
+
+    with patch('sshuttle.server.log') as mock_log:
+        h.callback(sock)
+
+    h.mux.send.assert_not_called()
+    assert 'Connection reset by peer' in mock_log.call_args[0][0]
+
+
 def test_start_hostwatch_without_fork(monkeypatch):
     """A server without os.fork (Windows) skips hostwatch instead of crashing."""
     monkeypatch.delattr(sshuttle.server.os, 'fork')
