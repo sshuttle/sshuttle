@@ -199,6 +199,20 @@ Options
     in a non-standard location or you want to provide extra
     options to the ssh command, for example, ``-e 'ssh -v'``.
 
+    To use a passphrase-protected private key, specify the key with
+    SSH's ``-i`` option::
+
+        sshuttle -e 'ssh -i /path/to/key' -r ubuntu@example.com 0/0
+
+    SSH prompts you for the passphrase in your terminal. To avoid
+    this prompt, load the key into your SSH agent with
+    ``ssh-add /path/to/key`` before starting :program:`sshuttle`.
+
+    Specify the destination only with :option:`-r`. If you also
+    include it in :option:`-e`, SSH treats the second destination
+    as a command to run on the remote server, which can cause a
+    ``command not found`` error.
+
 .. option:: --remote-shell
 
     For Windows targets, specify configured remote shell program alternative to defacto posix shell.
