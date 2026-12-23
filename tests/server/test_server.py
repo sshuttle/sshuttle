@@ -69,6 +69,28 @@ default via 192.168.1.1 dev wlan0  proto static
     ]
 
 
+@patch('sshuttle.server.sys.platform', 'win32')
+@patch('sshuttle.server.ssubprocess.Popen')
+def test_listroutes_windows(mock_popen):
+    mock_pobj = Mock()
+    mock_pobj.stdout = io.BytesIO(b"""
+Publish  Type      Met  Prefix                    Idx  Gateway/Interface Name
+-------  --------  ---  ------------------------  ---  ------------------------
+No       Manual    0    0.0.0.0/0                   7  192.168.1.1
+No       System    256  127.0.0.0/8                 1  Loopback Pseudo-Interface 1
+No       System    256  192.168.1.0/24              7  Ethernet
+No       System    256  192.168.1.10/32             7  Ethernet
+""")
+    mock_pobj.wait.return_value = 0
+    mock_popen.return_value = mock_pobj
+
+    routes = sshuttle.server.list_routes()
+
+    assert list(routes) == [
+        (socket.AF_INET, '192.168.1.0', 24)
+    ]
+
+
 def _drain(timeout=5.0):
     """Wait for ssnet's close helpers to work through the queue."""
     deadline = time.monotonic() + timeout

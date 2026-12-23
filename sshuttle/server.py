@@ -91,6 +91,9 @@ def _route_windows(line):
     if len(parts) < 4:
         return None, None
     prefix = parts[3]
+    # netsh prints a header and a line of dashes before the routes
+    if '/' not in prefix:
+        return None, None
     dest, mask = prefix.split('/')
     if mask == "32":
         return None, None
