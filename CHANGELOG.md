@@ -1,5 +1,24 @@
 # Changelog
 
+## [2.1.1](https://github.com/sshuttle/sshuttle/compare/v2.1.0...v2.1.1) (2026-12-25)
+
+
+### Bug Fixes
+
+* don't fail on a subnet file that isn't valid UTF-8 ([#1367](https://github.com/sshuttle/sshuttle/issues/1367)) ([f7b99df](https://github.com/sshuttle/sshuttle/commit/f7b99dfb218f20091c408075cab553daeabf7b6e))
+* handle channel exhaustion for DNS/UDP ([#1376](https://github.com/sshuttle/sshuttle/issues/1376)) ([c2eea2f](https://github.com/sshuttle/sshuttle/commit/c2eea2f6f97d26a175c85381dc6bf0266adbc679))
+* ignore empty --ns-hosts entries ([#1375](https://github.com/sshuttle/sshuttle/issues/1375)) ([bdcef76](https://github.com/sshuttle/sshuttle/commit/bdcef7633e7815fd105d5b97740e6b5e15db8c92))
+* skip netsh route table headers ([#1378](https://github.com/sshuttle/sshuttle/issues/1378)) ([dbf15b9](https://github.com/sshuttle/sshuttle/commit/dbf15b9783fc714874884171b3b01aac8df23b5f))
+* survive a failed UDP recvfrom ([#1377](https://github.com/sshuttle/sshuttle/issues/1377)) ([1d38af7](https://github.com/sshuttle/sshuttle/commit/1d38af7d21bdcc0efd2ac31d64b274a03df6cc21))
+* **tproxy:** reuse bound listener socket when send_udp hits EADDRINUSE ([#1383](https://github.com/sshuttle/sshuttle/issues/1383)) ([571c667](https://github.com/sshuttle/sshuttle/commit/571c6677932ed47670cbdd52ffe85a19163d7e88))
+* use ss in hostwatch when the server has no netstat ([#1384](https://github.com/sshuttle/sshuttle/issues/1384)) ([4e074fe](https://github.com/sshuttle/sshuttle/commit/4e074fef7b44543f2a466b314f5552be6e165a6f)), refs [#350](https://github.com/sshuttle/sshuttle/issues/350)
+* use the --ssh-cmd options to find the SSH endpoint to exclude ([#1380](https://github.com/sshuttle/sshuttle/issues/1380)) ([7dc6265](https://github.com/sshuttle/sshuttle/commit/7dc626583da510a867a1f1c90f2b9bc6ea115292))
+
+
+### Documentation
+
+* explain how to use passphrase-protected SSH keys ([#1371](https://github.com/sshuttle/sshuttle/issues/1371)) ([7e624dc](https://github.com/sshuttle/sshuttle/commit/7e624dc90e02b917c19ce375eef1a3a4eb539e01))
+
 ## [2.1.0](https://github.com/sshuttle/sshuttle/compare/v2.0.0...v2.1.0) (2026-12-15)
 
 
