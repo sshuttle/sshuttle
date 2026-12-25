@@ -1,7 +1,9 @@
+import errno
 import socket
 from socket import AF_INET, AF_INET6
 
 from unittest.mock import Mock, patch, call
+import pytest
 
 from sshuttle.methods import get_method
 
@@ -48,6 +50,114 @@ def test_send_udp(mock_socket):
         call().sendto("2222222", '127.0.0.1'),
         call().close()
     ]
+
+
+@patch("sshuttle.methods.socket.socket")
+def test_send_udp_falls_back_to_listener_on_eaddrinuse(mock_socket):
+    # Regression for #1050: direct queries to the tproxy DNS/UDP listener have
+    # srcip == listener.getsockname(), so binding a second socket fails with
+    # EADDRINUSE; reply directly via the already-bound listener socket instead.
+    sock = Mock()
+    sock.family = AF_INET
+    sock.getsockname.return_value = ('127.0.0.1', 12299)
+    sender = mock_socket.return_value
+    sender.bind.side_effect = OSError(errno.EADDRINUSE, "Address in use")
+
+    method = get_method('tproxy')
+    method.send_udp(sock, ('127.0.0.1', 12299), ('127.0.0.1', 54321), b"reply")
+
+    sock.sendto.assert_called_once_with(b"reply", ('127.0.0.1', 54321))
+    sender.sendto.assert_not_called()
+    sender.close.assert_called_once()
+
+
+@patch("sshuttle.methods.socket.socket")
+def test_send_udp_falls_back_for_wildcard_listener_and_ipv6(mock_socket):
+    sock = Mock()
+    sock.family = AF_INET6
+    sock.getsockname.return_value = ('::', 12299, 0, 0)
+    sender = mock_socket.return_value
+    sender.bind.side_effect = OSError(errno.EADDRINUSE, "Address in use")
+
+    method = get_method('tproxy')
+    method.send_udp(
+        sock, ('0:0:0:0:0:0:0:1', 12299), ('::1', 54321, 0, 0), b"reply6"
+    )
+
+    sock.sendto.assert_called_once_with(b"reply6", ('::1', 54321, 0, 0))
+    sender.close.assert_called_once()
+
+
+@patch("sshuttle.methods.socket.socket")
+def test_send_udp_reraises_eaddrinuse_for_unrelated_address_and_closes_sender(
+    mock_socket,
+):
+    sock = Mock()
+    sock.family = AF_INET
+    sock.getsockname.return_value = ('127.0.0.1', 12299)
+    sender = mock_socket.return_value
+    sender.bind.side_effect = OSError(errno.EADDRINUSE, "Address in use")
+
+    method = get_method('tproxy')
+    with pytest.raises(OSError) as excinfo:
+        method.send_udp(
+            sock, ('127.0.0.1', 5353), ('127.0.0.1', 54321), b"reply"
+        )
+
+    assert excinfo.value.errno == errno.EADDRINUSE
+    sock.sendto.assert_not_called()
+    sender.close.assert_called_once()
+
+
+def test_send_udp_real_loopback_bind_eaddrinuse_uses_listener():
+    # End-to-end kernel EADDRINUSE reproduction: a real UDP listener bound on
+    # 127.0.0.1:<port> causes a second socket's bind() to fail with EADDRINUSE;
+    # tproxy.send_udp must catch it and send via the listener socket instead.
+    listener = socket.socket(AF_INET, socket.SOCK_DGRAM)
+    try:
+        listener.bind(('127.0.0.1', 0))
+        listener_addr = listener.getsockname()
+        sent = []
+
+        class _ListenerProxy:
+            family = listener.family
+
+            def getsockname(self):
+                return listener.getsockname()
+
+            def sendto(self, data, addr):
+                sent.append((data, addr))
+                return len(data)
+
+        real_socket = socket.socket
+
+        class _NoTransparentSocket:
+            def __init__(self, family, stype):
+                self._sock = real_socket(family, stype)
+
+            def setsockopt(self, level, optname, value):
+                if level == socket.SOL_IP and optname == 19:
+                    return
+                return self._sock.setsockopt(level, optname, value)
+
+            def bind(self, addr):
+                return self._sock.bind(addr)
+
+            def sendto(self, data, addr):
+                return self._sock.sendto(data, addr)
+
+            def close(self):
+                return self._sock.close()
+
+        method = get_method('tproxy')
+        with patch("sshuttle.methods.tproxy.socket.socket", _NoTransparentSocket):
+            method.send_udp(
+                _ListenerProxy(), listener_addr, ('127.0.0.1', 54321), b"dns"
+            )
+
+        assert sent == [(b"dns", ('127.0.0.1', 54321))]
+    finally:
+        listener.close()
 
 
 def test_setup_tcp_listener():
