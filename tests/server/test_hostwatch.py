@@ -30,6 +30,24 @@ def test_check_netstat_non_ascii_output(mock_popen):
         ['10.0.0.1', '10.0.0.2']
 
 
+@pytest.mark.parametrize('installed, argv', [
+    (['netstat', 'ss'], ['netstat', '-n']),
+    (['ss'], ['ss', '-tun', 'state', 'connected']),
+    ([], ['netstat', '-n']),
+])
+@patch('sshuttle.hostwatch.ssubprocess.Popen')
+def test_check_netstat_uses_ss_without_netstat(mock_popen, installed, argv):
+    mock_popen.return_value.stdout = io.BytesIO(
+        b'tcp  ESTAB  0  0  10.0.0.1:22  [::ffff:10.0.0.2]:5000\n')
+    with patch('sshuttle.hostwatch.which',
+               side_effect=lambda name: name in installed), \
+            patch('sshuttle.hostwatch.check_host') as check_host:
+        hostwatch._check_netstat()
+    assert mock_popen.call_args.args[0] == argv
+    assert [c.args[0] for c in check_host.call_args_list] == \
+        ['10.0.0.1', '10.0.0.2']
+
+
 def test_found_host_ignores_non_ascii_name(capsys):
     hostwatch.found_host("café", "10.0.0.1")
     assert hostwatch.hostnames == {}

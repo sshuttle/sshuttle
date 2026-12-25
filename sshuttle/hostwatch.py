@@ -9,7 +9,7 @@ import platform
 
 import subprocess as ssubprocess
 import sshuttle.helpers as helpers
-from sshuttle.helpers import log, debug1, debug2, debug3, get_env
+from sshuttle.helpers import log, debug1, debug2, debug3, get_env, which
 
 POLL_TIME = 60 * 15
 NETSTAT_POLL_TIME = 30
@@ -188,6 +188,10 @@ def _check_dns(hostname):
 def _check_netstat():
     debug2(' > netstat')
     argv = ['netstat', '-n']
+    # Many Linux distributions ship iproute2's ss and no netstat.
+    # 'state connected' keeps the TIME-WAIT peers that netstat lists.
+    if not which('netstat') and which('ss'):
+        argv = ['ss', '-tun', 'state', 'connected']
     try:
         p = ssubprocess.Popen(argv, stdout=ssubprocess.PIPE, stderr=null,
                               env=get_env())
