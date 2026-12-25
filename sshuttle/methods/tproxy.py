@@ -1,12 +1,13 @@
+import errno
+import ipaddress
+import os
+import socket
 import struct
 from sshuttle.firewall import subnet_weight
 from sshuttle.helpers import family_to_string
 from sshuttle.linux import ipt, ipt_chain_exists
 from sshuttle.methods import BaseMethod
 from sshuttle.helpers import debug1, debug2, debug3, Fatal, which
-
-import socket
-import os
 
 
 IP_TRANSPARENT = 19
@@ -49,6 +50,30 @@ def recv_udp(listener, bufsize):
     return (srcip, dstip, data)
 
 
+def _matches_listener_sock(sock, srcip):
+    """Return True when ``srcip`` is already bound by ``sock`` itself."""
+    if not isinstance(srcip, tuple) or len(srcip) < 2:
+        return False
+    try:
+        bound = sock.getsockname()
+    except OSError:
+        return False
+    if not isinstance(bound, tuple) or len(bound) < 2:
+        return False
+    if bound[1] != srcip[1]:
+        return False
+    src_host = srcip[0].decode("ascii") if isinstance(srcip[0], bytes) else srcip[0]
+    bound_host = (
+        bound[0].decode("ascii") if isinstance(bound[0], bytes) else bound[0]
+    )
+    try:
+        src_addr = ipaddress.ip_address(src_host)
+        bound_addr = ipaddress.ip_address(bound_host)
+    except ValueError:
+        return bound_host == src_host
+    return bound_addr == src_addr or bound_addr.is_unspecified
+
+
 class Method(BaseMethod):
 
     def get_supported_features(self):
@@ -86,14 +111,24 @@ class Method(BaseMethod):
                 "couldn't determine source IP address\n" % (dstip,))
             return
         sender = socket.socket(sock.family, socket.SOCK_DGRAM)
-        sender.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
-            sender.setsockopt(socket.SOL_IP, IP_TRANSPARENT, 1)
-        except PermissionError as e:
-            self.setsockopt_error(e)
-        sender.bind(srcip)
-        sender.sendto(data, dstip)
-        sender.close()
+            sender.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                sender.setsockopt(socket.SOL_IP, IP_TRANSPARENT, 1)
+            except PermissionError as e:
+                self.setsockopt_error(e)
+            try:
+                sender.bind(srcip)
+            except OSError as e:
+                if e.errno == errno.EADDRINUSE and _matches_listener_sock(
+                    sock, srcip
+                ):
+                    sock.sendto(data, dstip)
+                    return
+                raise
+            sender.sendto(data, dstip)
+        finally:
+            sender.close()
 
     def setup_tcp_listener(self, tcp_listener):
         try:
