@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from sshuttle import client, ssnet
+from sshuttle import client, cmdline, ssnet
 from sshuttle.methods import Features
 
 
@@ -129,9 +129,8 @@ def test_startup_port_bookkeeping(ports, dns, flush_dns, udp, error, failing_cal
             patch.object(client.ssh, "parse_hostname", return_value=(None, None, None, 22)), \
             patch.object(client, "_main", return_value=0):
         if error == errno.EACCES or (error and 0 not in ports):
-            with pytest.raises(OSError) as exc:
+            with pytest.raises(client.Fatal, match="test failure"):
                 client.main(**args)
-            assert exc.value.errno == error
             listeners[0].bind.assert_called_once_with(*(
                 (address[0], address[1] or 12300) if address else None
                 for address in addresses))
@@ -157,6 +156,39 @@ def test_startup_port_bookkeeping(ports, dns, flush_dns, udp, error, failing_cal
         assert tcp_ports.isdisjoint(dns_ports)
     fw.setup.assert_called_once()
     fw.done.assert_called_once()
+
+
+def _run_with_listen(listen):
+    """Run the sshuttle command with --listen, without a firewall or ssh."""
+    fw = Mock()
+    fw.method.assert_features = Mock()
+    fw.method.get_supported_features.return_value = Mock(
+        ipv4=True, ipv6=True, udp=False, dns=True, loopback_proxy_port=True)
+    argv = ["sshuttle", "-r", "example.invalid", "-l", listen, "10.0.0.0/8"]
+    with patch.object(sys, "argv", argv), \
+            patch.object(client, "FirewallClient", return_value=fw), \
+            patch.object(client.ssh, "parse_hostname", return_value=(None, None, None, 22)), \
+            patch.object(client, "_main", return_value=0):
+        return cmdline.main()
+
+
+def test_listen_port_in_use_is_reported_without_a_traceback(capsys):
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as occupied:
+        occupied.bind(("127.0.0.1", 0))
+        occupied.listen(1)
+        listen = "127.0.0.1:%d" % occupied.getsockname()[1]
+        assert _run_with_listen(listen) == 99
+    assert "fatal: Could not listen on %s: %s" % (
+        listen, os.strerror(errno.EADDRINUSE)) in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("listen", ["192.0.2.10:12200", "192.0.2.10:12200,[::1]:0"])
+def test_listen_address_of_another_host_is_reported_without_a_traceback(listen, capsys):
+    error = OSError(errno.EADDRNOTAVAIL, "not our address")
+    with patch.object(client.MultiListener, "bind", side_effect=error):
+        assert _run_with_listen(listen) == 99
+    assert ("fatal: Could not listen on %s: not our address" % listen
+            in capsys.readouterr().err)
 
 
 @pytest.mark.parametrize("error", [errno.EADDRINUSE, errno.EACCES])

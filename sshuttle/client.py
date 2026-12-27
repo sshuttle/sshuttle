@@ -1213,11 +1213,16 @@ def main(listenip_v6, listenip_v4,
                 if udp_listener:
                     udp_listener.close()
             else:
-                raise e
+                last_e = e
+                break
 
     if not bound:
         assert last_e
-        raise last_e
+        # Written like the value of --listen
+        listen = ['%s:%d' % listenip_v4] if listenip_v4 else []
+        listen += ['[%s]:%d' % listenip_v6] if listenip_v6 else []
+        raise Fatal("Could not listen on %s: %s"
+                    % (','.join(listen), last_e.strerror))
     tcp_listener.print_listening("TCP redirector")
     if udp_listener:
         udp_listener.print_listening("UDP redirector")
