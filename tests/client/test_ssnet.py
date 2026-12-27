@@ -1,7 +1,9 @@
+import gc
 import queue
 import select
 import socket
 import struct
+import sys
 import time
 from unittest.mock import Mock
 
@@ -561,3 +563,36 @@ def test_a_busy_channel_does_not_hold_up_the_others():
     finally:
         for s in [mux_end, pipe, tick, tick_peer] + peers:
             s.close()
+
+
+def test_muxwrapper_closed_rfile_does_not_fail_peername():
+    r, w = socket.socketpair()
+    r.close()
+    mux = Mock(rfile=r, wfile=w, channels={})
+    try:
+        wrapper = ssnet.MuxWrapper(mux, 1)
+        assert wrapper.peername == 'unknown'
+        wrapper.shut_write = True
+        assert ssnet._try_peername(r) == 'unknown'
+    finally:
+        w.close()
+
+
+def test_muxwrapper_del_after_failed_init(monkeypatch):
+    monkeypatch.setattr('sshuttle.helpers.verbose', 1)
+    unraisable = []
+    monkeypatch.setattr(sys, 'unraisablehook', unraisable.append)
+    monkeypatch.setattr(
+        ssnet.SockWrapper, 'try_connect', Mock(side_effect=OSError('boom')))
+
+    r, w = socket.socketpair()
+    mux = Mock(rfile=r, wfile=w, channels={})
+    try:
+        with pytest.raises(OSError, match='boom'):
+            ssnet.MuxWrapper(mux, 1)
+        gc.collect()
+        assert unraisable == []
+        assert not mux.send.called
+    finally:
+        r.close()
+        w.close()

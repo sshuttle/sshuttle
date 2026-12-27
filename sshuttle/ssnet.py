@@ -219,7 +219,7 @@ def _try_peername(sock):
         _, e = sys.exc_info()[:2]
         if e.args[0] == errno.EINVAL:
             pass
-        elif e.args[0] not in (errno.ENOTCONN, errno.ENOTSOCK):
+        elif e.args[0] not in (errno.ENOTCONN, errno.ENOTSOCK, errno.EBADF):
             raise
     except AttributeError:
         pass
@@ -230,6 +230,10 @@ _swcount = 0
 
 
 class SockWrapper:
+    exc = None
+    rsock = None
+    wsock = None
+    peername = 'unknown'
 
     def dispose(self):
         """Hand our sockets to the closer pool.
@@ -262,7 +266,9 @@ class SockWrapper:
             debug1('%r: error was: %s' % (self, self.exc))
 
     def __repr__(self):
-        if self.rsock == self.wsock:
+        if self.rsock is None or self.wsock is None:
+            fds = '#?'
+        elif self.rsock == self.wsock:
             fds = '#%d' % self.rsock.fileno()
         else:
             fds = '#%d,%d' % (self.rsock.fileno(), self.wsock.fileno())
@@ -686,6 +692,8 @@ class Mux(Handler):
 
 
 class MuxWrapper(SockWrapper):
+    mux = None
+    channel = None
 
     def dispose(self):
         # Our rsock/wsock are the mux's own stdin/stdout, shared by every
@@ -693,19 +701,20 @@ class MuxWrapper(SockWrapper):
         pass
 
     def __init__(self, mux, channel):
-        SockWrapper.__init__(self, mux.rfile, mux.wfile)
-        self.mux = mux
+        SockWrapper.__init__(self, mux.rfile, mux.wfile, peername='unknown')
         self.channel = channel
-        self.mux.channels[channel] = self.got_packet
+        mux.channels[channel] = self.got_packet
+        self.mux = mux
         self.socks = []
         debug2('new channel: %d' % channel)
 
     def __del__(self):
-        self.nowrite()
+        if self.mux is not None:
+            self.nowrite()
         SockWrapper.__del__(self)
 
     def __repr__(self):
-        return 'SW%r:Mux#%d' % (self.peername, self.channel)
+        return 'SW%r:Mux#%s' % (self.peername, self.channel)
 
     def noread(self):
         if not self.shut_read:
