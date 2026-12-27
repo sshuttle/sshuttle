@@ -96,6 +96,10 @@ LATENCY_SAMPLES = 4
 # 2 * MAX_PACKET_DATA queued.
 MAX_PACKET_DATA = 32768
 
+# Most data one mux packet can hold: the length in its header is 16 bits.
+# No UDP datagram is larger, so this is also the size to receive them with.
+MAX_MUX_DATA = 65535
+
 SHUT_RD = 0
 SHUT_WR = 1
 SHUT_RDWR = 2
@@ -556,7 +560,7 @@ class Mux(Handler):
 
     def send(self, channel, cmd, data):
         assert isinstance(data, bytes)
-        assert len(data) <= 65535
+        assert len(data) <= MAX_MUX_DATA
         p = struct.pack('!ccHHH', b('S'), b('S'), channel, cmd, len(data)) \
             + data
         self.outbuf.append(p)
@@ -566,6 +570,20 @@ class Mux(Handler):
                       len(data), self.fullness))
         # debug3('>>> data: %r' % data)
         self.fullness += len(data)
+
+    def send_udp_data(self, channel, addr, data):
+        """Send a UDP datagram, together with the address of the far end.
+
+        They must fit in one packet. That is always so with IPv4, but not for
+        the last few bytes of the largest IPv6 datagrams. Drop those.
+        """
+        ip, port = addr[:2]
+        packet = b('%s,%d,' % (ip, port)) + data
+        if len(packet) > MAX_MUX_DATA:
+            log('warning: UDP packet of %d bytes is too large.  Discarded.'
+                % len(data))
+            return
+        self.send(channel, CMD_UDP_DATA, packet)
 
     def got_packet(self, channel, cmd, data):
         if helpers.verbose >= 2:

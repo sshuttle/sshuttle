@@ -615,7 +615,7 @@ def udp_done(chan, data, method, sock, dstip):
 
 def onaccept_udp(listener, method, mux, handlers):
     now = time.time()
-    t = method.recv_udp(listener, 4096)
+    t = method.recv_udp(listener, ssnet.MAX_MUX_DATA)
     if t is None:
         return
     srcip, dstip, data = t
@@ -632,8 +632,7 @@ def onaccept_udp(listener, method, mux, handlers):
         mux.send(chan, ssnet.CMD_UDP_OPEN, b"%d" % listener.family)
     udp_by_src[srcip] = chan, now + 30
 
-    hdr = b"%s,%d," % (dstip[0].encode("ASCII"), dstip[1])
-    mux.send(chan, ssnet.CMD_UDP_DATA, hdr + data)
+    mux.send_udp_data(chan, dstip, data)
 
     expire_connections(now, mux)
 

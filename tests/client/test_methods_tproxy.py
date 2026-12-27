@@ -1,11 +1,15 @@
 import errno
 import socket
+import struct
+import sys
 from socket import AF_INET, AF_INET6
 
 from unittest.mock import Mock, patch, call
 import pytest
 
+from sshuttle import client, ssnet
 from sshuttle.methods import get_method
+from sshuttle.methods.tproxy import IP_RECVORIGDSTADDR
 
 
 def test_get_supported_features():
@@ -34,6 +38,29 @@ def test_recv_udp(mock_recv_udp):
     assert sock.mock_calls == []
     assert mock_recv_udp.mock_calls == [call(sock, 1024)]
     assert result == ("127.0.0.1", "127.0.0.2", "11111")
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux only")
+@pytest.mark.parametrize("size", [4096, 4097, 65507])
+def test_large_udp_packet_is_forwarded_whole(size):
+    method = get_method('tproxy')
+    mux = ssnet.Mux(Mock(), Mock())
+    mux.outbuf = []
+    payload = b'x' * (size - 1) + b'$'
+    with socket.socket(AF_INET, socket.SOCK_DGRAM) as listener, \
+            socket.socket(AF_INET, socket.SOCK_DGRAM) as sender, \
+            patch.dict(client.udp_by_src, clear=True):
+        listener.settimeout(5)
+        listener.setsockopt(socket.SOL_IP, IP_RECVORIGDSTADDR, 1)
+        listener.bind(('127.0.0.1', 0))
+        port = listener.getsockname()[1]
+        sender.sendto(payload, ('127.0.0.1', port))
+        client.onaccept_udp(listener, method, mux, [])
+
+    data = b'127.0.0.1,%d,' % port + payload
+    assert mux.outbuf[1:] == [
+        struct.pack('!ccHHH', b'S', b'S', 1, ssnet.CMD_UDP_DATA, len(data)) + data
+    ]
 
 
 @patch("sshuttle.methods.socket.socket")

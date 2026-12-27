@@ -3,7 +3,7 @@ import select
 import socket
 import struct
 import time
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -478,6 +478,24 @@ def test_mux_flush_lets_channels_refill_once_drained():
         assert not wrapper.too_full()
     finally:
         theirs.close()
+
+
+def test_mux_drops_a_udp_datagram_that_does_not_fit_in_a_packet():
+    """The largest IPv6 datagrams leave no room for the address in front."""
+    mux = ssnet.Mux(Mock(), Mock())
+    mux.outbuf = []
+    addr = ('2001:db8::1', 5000, 0, 0)
+    hdr = b'2001:db8::1,5000,'
+    fits = b'x' * (65535 - len(hdr))
+
+    with patch('sshuttle.ssnet.log') as mock_log:
+        mux.send_udp_data(1, addr, fits)
+        assert [p[ssnet.HDR_LEN:] for p in mux.outbuf] == [hdr + fits]
+        mock_log.assert_not_called()
+
+        mux.send_udp_data(1, addr, fits + b'x')
+        assert len(mux.outbuf) == 1
+    assert 'too large' in mock_log.call_args[0][0]
 
 
 def test_muxwrapper_packet_size(monkeypatch):

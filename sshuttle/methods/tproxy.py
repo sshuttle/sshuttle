@@ -21,7 +21,7 @@ IPV6_RECVORIGDSTADDR = IPV6_ORIGDSTADDR
 def recv_udp(listener, bufsize):
     debug3('Accept UDP python using recvmsg.')
     data, ancdata, _, srcip = listener.recvmsg(
-        4096, socket.CMSG_SPACE(24))
+        bufsize, socket.CMSG_SPACE(24))
     dstip = None
     family = None
     for cmsg_level, cmsg_type, cmsg_data in ancdata:
