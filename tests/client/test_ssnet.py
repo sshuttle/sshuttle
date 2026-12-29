@@ -309,6 +309,39 @@ def test_mux_debug_messages_follow_the_verbosity(verbose, monkeypatch, capsys):
         assert (message in logged) == (verbose >= level), message
 
 
+@pytest.mark.parametrize('chunk', [1, 7, 8, 9, 20, 1000])
+def test_mux_handle_splits_the_stream_into_packets(chunk):
+    """Reads may end anywhere, also inside a header or a packet's data."""
+    packets = [(1, ssnet.CMD_TCP_DATA, b'x' * 10), (2, ssnet.CMD_TCP_DATA, b'y'),
+               (1, ssnet.CMD_TCP_EOF, b''), (2, ssnet.CMD_TCP_DATA, b'z' * 300)]
+    stream = b''.join(struct.pack('!ccHHH', b'S', b'S', channel, cmd, len(data))
+                      + data for channel, cmd, data in packets)
+    chunks = [stream[i:i + chunk] for i in range(0, len(stream), chunk)]
+    mux = ssnet.Mux(Mock(), Mock())
+    got = []
+    mux.got_packet = lambda *packet: got.append(packet)
+
+    def fill():
+        mux.inbuf += chunks.pop(0)
+    mux.fill = fill
+
+    fed = 0
+    while chunks:
+        fed += len(chunks[0])
+        mux.handle()
+        # everything that is complete has been delivered
+        whole = 0
+        for n, (_, _, data) in enumerate(packets):
+            whole += ssnet.HDR_LEN + len(data)
+            if whole > fed:
+                break
+        else:
+            n = len(packets)
+        assert got == packets[:n]
+    assert got == packets
+    assert mux.inbuf == b''
+
+
 class FakeClock:
     def __init__(self):
         self.now = 100.0
