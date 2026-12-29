@@ -598,6 +598,7 @@ def onaccept_tcp(listener, method, mux, handlers):
     mux.send(chan, ssnet.CMD_TCP_CONNECT, b'%d,%s,%d' %
              (sock.family, dstip[0].encode("ASCII"), dstip[1]))
     outwrap = MuxWrapper(mux, chan)
+    ssnet.set_nodelay(sock)
     handlers.append(Proxy(SockWrapper(sock, sock), outwrap))
     expire_connections(time.time(), mux)
 

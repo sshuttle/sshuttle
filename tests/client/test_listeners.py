@@ -300,6 +300,19 @@ def test_ipv6_supported_only_hides_a_missing_address_family():
     sock.close.assert_called_once_with()
 
 
+def test_accepted_connection_sets_nodelay():
+    mux = ssnet.Mux(Mock(spec=['fileno']), Mock(spec=['fileno']))
+    method = Mock()
+    method.get_tcp_dstip.return_value = ('192.0.2.1', 80)
+    handlers = []
+    with socket.create_server(('127.0.0.1', 0)) as listener, \
+            socket.create_connection(listener.getsockname()):
+        client.onaccept_tcp(listener, method, mux, handlers)
+        sock = handlers[0].wrap1.rsock
+        with sock:
+            assert sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY)
+
+
 def test_dns_done_survives_a_failed_reply_send():
     """An unreachable DNS client must not crash the whole tunnel."""
     method = Mock()
