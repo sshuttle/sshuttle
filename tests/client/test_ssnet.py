@@ -261,6 +261,42 @@ def test_proxy_reads_an_idle_connection_only_when_it_is_ready():
             s.close()
 
 
+def test_mux_traffic_does_no_work_for_idle_connections():
+    """The shared mux wakes every Proxy. Only the ones with data to move or
+    an EOF to pass on have anything to do."""
+    copies = []
+
+    class CountingWrapper(ssnet.SockWrapper):
+        def copy_to(self, outwrap):
+            copies.append(self)
+            super().copy_to(outwrap)
+
+    ours, theirs = socket.socketpair()
+    pairs = [socket.socketpair() for _ in range(3)]
+    mux = ssnet.Mux(ours.makefile('rb', buffering=0),
+                    ours.makefile('wb', buffering=0))
+    wraps = [CountingWrapper(conn, conn) for conn, _ in pairs]
+    handlers = [mux] + [ssnet.Proxy(wrap, ssnet.MuxWrapper(mux, chan))
+                        for chan, wrap in enumerate(wraps, 1)]
+    try:
+        theirs.sendall(struct.pack('!ccHHH', b'S', b'S', 2,
+                                   ssnet.CMD_TCP_DATA, 4) + b'data')
+        ssnet.runonce(handlers, mux)
+        pairs[1][1].settimeout(5)
+        assert pairs[1][1].recv(10) == b'data'
+        assert set(copies) == {wraps[1]}
+
+        theirs.sendall(struct.pack('!ccHHH', b'S', b'S', 3,
+                                   ssnet.CMD_TCP_EOF, 0))
+        ssnet.runonce(handlers, mux)
+        pairs[2][1].settimeout(5)
+        assert pairs[2][1].recv(10) == b''
+        assert set(copies) == {wraps[1], wraps[2]}
+    finally:
+        for s in [mux.rfile, mux.wfile, ours, theirs] + sum(map(list, pairs), []):
+            s.close()
+
+
 @pytest.mark.parametrize('verbose', [0, 2])
 def test_runonce_builds_debug_strings_only_when_logging(
         verbose, monkeypatch, capsys):
@@ -471,7 +507,7 @@ def test_mux_flush_lets_channels_refill_once_drained():
     try:
         for _ in range(3):
             mux.send(1, ssnet.CMD_TCP_DATA, b'x' * ssnet.MAX_PACKET_DATA)
-        mux.pre_select([], [], [])
+        mux.pre_select(set(), set(), set())
         assert wrapper.too_full()
         mux.flush()  # the socket buffer takes all of it
         assert not mux.outbuf

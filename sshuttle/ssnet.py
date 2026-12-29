@@ -144,11 +144,6 @@ NET_ERRS = [errno.ECONNREFUSED, errno.ETIMEDOUT,
             errno.ECONNRESET]
 
 
-def _add(socks, elem):
-    if elem not in socks:
-        socks.append(elem)
-
-
 def _fd(sock):
     try:
         return sock.fileno()
@@ -418,7 +413,7 @@ class Handler:
 
     def pre_select(self, r, w, x):
         for i in self.socks:
-            _add(r, i)
+            r.add(i)
 
     def callback(self, sock):
         log('--no callback defined-- %r' % self)
@@ -450,20 +445,20 @@ class Proxy(Handler):
             self.wrap1.noread()
 
         if self.wrap1.connect_to:
-            _add(w, self.wrap1.rsock)
+            w.add(self.wrap1.rsock)
         elif self.wrap1.buf:
             if not self.wrap2.too_full():
-                _add(w, self.wrap2.wsock)
+                w.add(self.wrap2.wsock)
         elif not self.wrap1.shut_read:
-            _add(r, self.wrap1.rsock)
+            r.add(self.wrap1.rsock)
 
         if self.wrap2.connect_to:
-            _add(w, self.wrap2.rsock)
+            w.add(self.wrap2.rsock)
         elif self.wrap2.buf:
             if not self.wrap1.too_full():
-                _add(w, self.wrap1.wsock)
+                w.add(self.wrap1.wsock)
         elif not self.wrap2.shut_read:
-            _add(r, self.wrap2.rsock)
+            r.add(self.wrap2.rsock)
 
     def callback(self, sock):
         self.wrap1.try_connect()
@@ -474,6 +469,10 @@ class Proxy(Handler):
             self.wrap1.fill()
         if sock is self.wrap2.rsock:
             self.wrap2.fill()
+        # Most Proxies are idle when the mux wakes them: nothing to do.
+        if not (self.wrap1.buf or self.wrap2.buf or
+                self.wrap1.shut_read or self.wrap2.shut_read):
+            return
         self.wrap1.copy_to(self.wrap2)
         self.wrap2.copy_to(self.wrap1)
         if self.wrap1.buf and self.wrap2.shut_write:
@@ -673,9 +672,9 @@ class Mux(Handler):
     def pre_select(self, r, w, x):
         # Once per round, so every channel gets its turn.
         self.queue_full = self.amount_queued() >= 2 * MAX_PACKET_DATA
-        _add(r, self.rfile)
+        r.add(self.rfile)
         if self.outbuf:
-            _add(w, self.wfile)
+            w.add(self.wfile)
 
     def callback(self, sock):
         (r, w, _) = _select([self.rfile], [self.wfile], [], 0)
@@ -780,9 +779,9 @@ def connect_dst(family, ip, port):
 
 
 def runonce(handlers, mux):
-    r = []
-    w = []
-    x = []
+    r = set()
+    w = set()
+    x = set()
     to_remove = [s for s in handlers if not s.ok]
     for h in to_remove:
         handlers.remove(h)
@@ -799,7 +798,7 @@ def runonce(handlers, mux):
     if helpers.verbose >= 2:
         debug2('  Ready: %d r=%r w=%r x=%r'
                % (len(handlers), _fds(r), _fds(w), _fds(x)))
-    ready = r + w + x
+    ready = set(r + w + x)
     did = {}
     for h in handlers:
         for s in h.socks:
