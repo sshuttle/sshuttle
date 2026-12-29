@@ -142,3 +142,43 @@ def test_read_host_cache_preserves_short_hostname_and_allows_live_updates(tmp_pa
     # Live resolution can still update a cached entry if the IP changed.
     hostwatch.found_host("remote1.net.local.org", "172.22.18.99")
     assert hostwatch.hostnames["remote1"] == "172.22.18.99"
+
+
+def test_hw_main_only_works_on_due_jobs(monkeypatch):
+    """The loop runs every second, with one job per known host."""
+    monkeypatch.setattr(hostwatch, "queue", {})
+    clock = [1000000.0]
+    monkeypatch.setattr(hostwatch.time, "time", lambda: clock[0])
+    ran = []
+    monkeypatch.setattr(hostwatch, "_check_netstat",
+                        lambda: ran.append("netstat"))
+    monkeypatch.setattr(hostwatch, "_check_dns", ran.append)
+    hostwatch._enqueue(hostwatch._check_netstat)
+    rounds = []
+    polls = []
+
+    def stdin_still_ok(timeout):
+        polls.append(timeout)
+        if timeout == 0:
+            return True
+        rounds.append((ran[:], polls.count(0)))
+        ran.clear()
+        polls.clear()
+        clock[0] += [1, hostwatch.NETSTAT_POLL_TIME, hostwatch.POLL_TIME,
+                     0][len(rounds) - 1]
+        return len(rounds) < 4
+
+    monkeypatch.setattr(hostwatch, "_stdin_still_ok", stdin_still_ok)
+    hostwatch.hw_main(["host1", "host2"], False)
+    everything = ["netstat", "host1", "host2"]
+    assert rounds == [(everything, 3), ([], 0), (["netstat"], 1),
+                      (everything, 3)]
+
+
+def test_hw_main_stops_when_stdin_closes(monkeypatch):
+    monkeypatch.setattr(hostwatch, "queue", {})
+    ran = []
+    monkeypatch.setattr(hostwatch, "_check_dns", ran.append)
+    monkeypatch.setattr(hostwatch, "_stdin_still_ok", lambda timeout: False)
+    hostwatch.hw_main(["host1"], False)
+    assert ran == []
