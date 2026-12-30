@@ -6,6 +6,7 @@ import select
 import socket
 import struct
 import sys
+import threading
 import time
 from unittest.mock import Mock, patch
 
@@ -96,6 +97,7 @@ def test_proxy_dispose_leaves_the_mux_alone():
         w.exc = None
         w.peername = name
         w.shut_read = w.shut_write = True
+        w.aborted = False
         w.channel = 0  # MuxWrapper.__repr__ wants one
         return w
 
@@ -933,3 +935,259 @@ def test_latency_window_follows_drifting_clocks(clocked_mux, drift):
         assert mux.recent[-1] == pytest.approx(0.75 * ssnet.LATENCY_TARGET,
                                                abs=1e-5)
     assert mux.window == window
+
+
+passes_on_resets = pytest.mark.skipif(
+    sys.platform not in ('linux', 'darwin'),
+    reason='resets are only passed on on Linux and macOS')
+
+
+def _tcp_pair():
+    with socket.create_server(('127.0.0.1', 0)) as listener:
+        a = socket.create_connection(listener.getsockname(), timeout=10)
+        b = listener.accept()[0]
+    b.settimeout(10)
+    return a, b
+
+
+def _close_with_reset(sock):
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER,
+                    struct.pack('ii', 1, 0))
+    sock.close()
+
+
+def _recv_all(sock):
+    """Returns what arrives, and whether a reset ended it."""
+    received = b''
+    while True:
+        try:
+            data = sock.recv(65536)
+        except ConnectionResetError:
+            return received, True
+        if not data:
+            return received, False
+        received += data
+
+
+@pytest.fixture
+def tunnel():
+    """Returns a function that connects to an address through a client and a
+    server mux, and returns the application's end of the connection."""
+    ends = socket.socketpair()
+    muxes = [ssnet.Mux(s.makefile('rb', buffering=0),
+                       s.makefile('wb', buffering=0)) for s in ends]
+    client, server = muxes
+    client_handlers, server_handlers = [client], [server]
+    opened = []
+
+    def new_channel(channel, data):
+        ip, port = data.decode('ASCII').split(',')
+        server_handlers.append(ssnet.Proxy(
+            ssnet.MuxWrapper(server, channel),
+            ssnet.connect_dst(socket.AF_INET, ip, int(port))))
+    server.new_channel = new_channel
+
+    def run(handlers, mux):
+        while mux.ok:
+            ssnet.runonce(handlers, mux)
+
+    threads = [threading.Thread(target=run, args=args, daemon=True)
+               for args in ((client_handlers, client),
+                            (server_handlers, server))]
+
+    def connect(addr):
+        app, conn = _tcp_pair()
+        opened.append(app)
+        client.send(1, ssnet.CMD_TCP_CONNECT, b'%s,%d'
+                    % (addr[0].encode('ASCII'), addr[1]))
+        client_handlers.append(ssnet.Proxy(ssnet.SockWrapper(conn, conn),
+                                           ssnet.MuxWrapper(client, 1)))
+        for thread in threads:
+            thread.start()
+        return app
+
+    yield connect
+    ends[0].shutdown(socket.SHUT_RDWR)  # EOF for both muxes
+    for thread in threads:
+        thread.join(10)
+    for s in opened + [f for m in muxes for f in (m.rfile, m.wfile)]:
+        s.close()
+    for s in ends:
+        s.close()
+
+
+@passes_on_resets
+def test_refused_connection_is_a_reset_and_not_an_empty_reply(tunnel):
+    with socket.create_server(('127.0.0.1', 0)) as listener:
+        addr = listener.getsockname()
+    assert _recv_all(tunnel(addr)) == (b'', True)
+
+
+@pytest.mark.parametrize('close, reset', [
+    pytest.param(_close_with_reset, True, marks=passes_on_resets),
+    (socket.socket.close, False),
+])
+def test_remote_reset_and_eof_stay_distinct(tunnel, close, reset):
+    with socket.create_server(('127.0.0.1', 0)) as listener:
+        app = tunnel(listener.getsockname())
+        remote = listener.accept()[0]
+    remote.sendall(b'half a file')
+    received = app.recv(4)
+    close(remote)
+    rest, was_reset = _recv_all(app)
+    assert (received + rest, was_reset) == (b'half a file', reset)
+
+
+def test_application_reset_reaches_the_remote_as_eof(tunnel):
+    """close() with unread data resets the connection, but everything the
+    application sent must still arrive."""
+    with socket.create_server(('127.0.0.1', 0)) as listener:
+        app = tunnel(listener.getsockname())
+        remote = listener.accept()[0]
+    remote.settimeout(10)
+    app.sendall(b'all of a file')
+    received = remote.recv(4)
+    _close_with_reset(app)
+    rest, was_reset = _recv_all(remote)
+    remote.close()
+    assert (received + rest, was_reset) == (b'all of a file', False)
+
+
+@pytest.fixture
+def slow_app():
+    """A client Proxy whose application has not read any of its 16 MiB of
+    data, more than the kernel will buffer, before a reset comes in."""
+    app, conn = _tcp_pair()
+    ours, theirs = socket.socketpair()
+    mux = ssnet.Mux(ours.makefile('rb', buffering=0),
+                    ours.makefile('wb', buffering=0))
+    channel = ssnet.MuxWrapper(mux, 1)
+    proxy = ssnet.Proxy(ssnet.SockWrapper(conn, conn), channel)
+    data = bytes(range(256)) * 64 * 1024
+    for i in range(0, len(data), 32768):
+        channel.got_packet(ssnet.CMD_TCP_DATA, data[i:i + 32768])
+    channel.got_packet(ssnet.CMD_TCP_RESET, b'')
+
+    def relay():
+        handlers = [mux, proxy]
+        while proxy in handlers:
+            conn_ready = ssnet._select([], [conn], [], 10)[1]
+            assert conn_ready
+            proxy.callback(conn)
+            if not proxy.ok:
+                handlers.remove(proxy)
+                proxy.dispose()
+
+    thread = threading.Thread(target=relay, daemon=True)
+    thread.start()
+    yield app, data
+    app.close()
+    thread.join(10)
+    for s in (mux.rfile, mux.wfile, ours, theirs):
+        s.close()
+
+
+@passes_on_resets
+def test_reset_waits_for_a_slow_reader(slow_app):
+    app, data = slow_app
+    time.sleep(0.3)
+    received, was_reset = _recv_all(app)
+    assert len(received) == len(data)
+    assert (received == data, was_reset) == (True, True)
+
+
+@passes_on_resets
+def test_reset_does_not_block_an_application_that_sends_first():
+    app, conn = _tcp_pair()
+    conn.setblocking(False)
+    reply = b''
+    try:
+        while True:
+            reply += b'x' * conn.send(b'x' * 65536)
+    except BlockingIOError:
+        pass
+    ssnet.reset_later(conn)
+    app.sendall(b'y' * 16 * 1024 * 1024)  # times out if nobody reads it
+    assert _recv_all(app) == (reply, True)
+    app.close()
+
+
+@passes_on_resets
+@pytest.mark.parametrize('notice', [
+    lambda wrap: wrap.nowrite(),
+    lambda wrap: wrap.write(b'more'),
+    lambda wrap: wrap.fill(),
+])
+def test_a_reset_is_noticed_whatever_we_do_next(notice):
+    with socket.create_server(('127.0.0.1', 0)) as listener:
+        wrap = ssnet.connect_dst(socket.AF_INET, *listener.getsockname())
+        remote = listener.accept()[0]
+    ssnet._select([], [wrap.wsock], [], 10)
+    wrap.try_connect()
+    _close_with_reset(remote)
+    assert ssnet._select([wrap.rsock], [], [], 10)[0]
+    notice(wrap)
+    while not wrap.shut_read:
+        assert ssnet._select([wrap.rsock], [], [], 10)[0]
+        wrap.fill()
+    assert wrap.reset
+    wrap.rsock.close()
+
+
+def test_a_reply_is_read_after_a_failed_write():
+    """The remote may reply and close while we are still sending."""
+    with socket.create_server(('127.0.0.1', 0)) as listener:
+        wrap = ssnet.connect_dst(socket.AF_INET, *listener.getsockname())
+        remote = listener.accept()[0]
+    ssnet._select([], [wrap.wsock], [], 10)
+    wrap.try_connect()
+    remote.sendall(b'a reply')
+    remote.close()
+    deadline = time.monotonic() + 10
+    while not wrap.shut_write and time.monotonic() < deadline:
+        wrap.write(b'more')
+        time.sleep(0.01)
+    assert wrap.shut_write
+    received = b''
+    while not wrap.shut_read:
+        assert ssnet._select([wrap.rsock], [], [], 10)[0]
+        wrap.fill()
+        received += b''.join(wrap.buf)
+        wrap.buf = []
+    assert received == b'a reply'
+    if sys.platform == 'linux':
+        assert not wrap.reset  # EOF came before the write failed
+    wrap.rsock.close()
+
+
+@passes_on_resets
+@pytest.mark.parametrize('app_dies', [True, False])
+def test_reset_does_not_wait_forever(app_dies, monkeypatch):
+    if not app_dies:
+        monkeypatch.setattr(ssnet, 'RESET_TIMEOUT', 0.2)
+    app, conn = _tcp_pair()
+    conn.setblocking(False)
+    try:
+        while True:
+            conn.send(b'x' * 65536)
+    except BlockingIOError:
+        pass
+    app.shutdown(socket.SHUT_WR)
+    ssnet.reset_later(conn)
+    assert conn.fileno() != -1
+    if app_dies:
+        app.close()
+    deadline = time.monotonic() + 10
+    while conn.fileno() != -1 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert conn.fileno() == -1
+    app.close()
+
+
+def test_an_error_after_eof_is_not_a_reset():
+    mux = ssnet.Mux(Mock(spec=['fileno']), Mock(spec=['fileno']))
+    channel = ssnet.MuxWrapper(mux, 1)
+    channel.got_packet(ssnet.CMD_TCP_EOF, b'')
+    channel.got_packet(ssnet.CMD_TCP_RESET, b'')
+    assert not channel.reset
+    assert channel.shut_write

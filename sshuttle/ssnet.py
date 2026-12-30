@@ -82,6 +82,75 @@ def close_later(sock):
             debug1('error closing %r: %s' % (sock, e))
 
 
+# Before a reset, how often to look whether the peer has got everything, and
+# how long to wait for one that does not read, in seconds.
+RESET_POLL = 0.05
+RESET_TIMEOUT = 60
+
+_reset_q = None
+
+
+def _unacked(sock):
+    """How many bytes we wrote that the peer's kernel has not got yet."""
+    if sys.platform == 'darwin':
+        so_nwrite = 0x1024  # not in the socket module
+        return sock.getsockopt(socket.SOL_SOCKET, so_nwrite)
+    import fcntl
+    import termios
+    size = fcntl.ioctl(sock.fileno(), termios.TIOCOUTQ, struct.pack('i', 0))
+    return struct.unpack('i', size)[0]
+
+
+def _try_reset(sock, deadline):
+    try:
+        sock.getpeername()  # raises if the connection is gone already
+        if _unacked(sock):
+            if time.monotonic() > deadline:
+                close_later(sock)  # EOF, whenever the peer gets that far
+                return True
+            # The peer may not read until it is done sending, so take that.
+            sock.recv(1048576)
+            return False
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER,
+                        struct.pack('ii', 1, 0))
+    except BlockingIOError:
+        return False
+    except OSError as e:
+        debug1('cannot reset %r: %s' % (sock, e))
+    close_later(sock)
+    return True
+
+
+def reset_later(sock):
+    """Like close_later(), but the peer gets a reset instead of EOF.
+
+    A reset discards what the peer has not received yet, so first wait on a
+    helper thread until it has everything. A peer that takes too long gets
+    EOF after all, so that it cannot hold on to our descriptor.
+    """
+    global _reset_q
+    sock.setblocking(False)
+    deadline = time.monotonic() + RESET_TIMEOUT
+    if _try_reset(sock, deadline):
+        return
+    if _reset_q is None:
+        _reset_q = queue.Queue()
+
+        def resetter():
+            waiting = []
+            while True:
+                try:
+                    waiting.append(_reset_q.get(
+                        timeout=RESET_POLL if waiting else None))
+                except queue.Empty:
+                    pass
+                waiting = [w for w in waiting if not _try_reset(*w)]
+
+        threading.Thread(target=resetter, name='sshuttle-resetter',
+                         daemon=True).start()
+    _reset_q.put((sock, deadline))
+
+
 # Latency control keeps at most a window of data in flight, so bulk data
 # cannot fill ssh's buffers. A PING follows every quarter window and its PONG
 # acks everything sent before it. The window doubles if it held data back and
@@ -126,6 +195,7 @@ CMD_DNS_RESPONSE = 0x420b
 CMD_UDP_OPEN = 0x420c
 CMD_UDP_DATA = 0x420d
 CMD_UDP_CLOSE = 0x420e
+CMD_TCP_RESET = 0x420f
 
 cmd_to_name = {
     CMD_EXIT: 'EXIT',
@@ -143,6 +213,7 @@ cmd_to_name = {
     CMD_UDP_OPEN: 'UDP_OPEN',
     CMD_UDP_DATA: 'UDP_DATA',
     CMD_UDP_CLOSE: 'UDP_CLOSE',
+    CMD_TCP_RESET: 'TCP_RESET',
 }
 
 
@@ -245,6 +316,9 @@ class SockWrapper:
         Only called once the wrapper's handler has been dropped from the
         poll set, so nothing will touch them again.
         """
+        if self.aborted:
+            reset_later(self.wsock)
+            return
         close_later(self.rsock)
         if self.wsock is not self.rsock:
             close_later(self.wsock)
@@ -259,6 +333,10 @@ class SockWrapper:
         self.shut_read = self.shut_write = False
         self.buf = []
         self.connect_to = connect_to
+        self.outgoing = bool(connect_to)
+        self.reset = False  # reading ended with an error, not with EOF
+        self.write_failed = False
+        self.aborted = False
         self.peername = peername or _try_peername(self.rsock)
         self.try_connect()
 
@@ -281,6 +359,11 @@ class SockWrapper:
     def seterr(self, e):
         if not self.exc:
             self.exc = e
+        # Only failures of connections we made are passed on. An application
+        # that quits without reading everything also resets its connection,
+        # and what it sent before that must still arrive.
+        if self.outgoing and not self.shut_read:
+            self.reset = True
         self.nowrite()
         self.noread()
 
@@ -351,7 +434,23 @@ class SockWrapper:
                 self.wsock.shutdown(SHUT_WR)
             except socket.error:
                 _, e = sys.exc_info()[:2]
-                self.seterr('nowrite: %s' % e)
+                if self.outgoing:
+                    # There may be a reply left to read, and reading tells
+                    # whether the connection ended or failed.
+                    debug1('%r: nowrite: %s' % (self, e))
+                else:
+                    self.seterr('nowrite: %s' % e)
+
+    def abort(self):
+        """Like nowrite(), but the peer gets a reset instead of EOF."""
+        if self.shut_write:
+            return
+        if sys.platform not in ('linux', 'darwin'):
+            self.nowrite()
+            return
+        # shutdown() would send EOF; dispose() sends the reset
+        self.aborted = self.shut_write = True
+        self.noread()
 
     @staticmethod
     def too_full():
@@ -371,7 +470,13 @@ class SockWrapper:
                 return 0
             else:
                 # unexpected error... stream is dead
-                self.seterr('uwrite: %s' % e)
+                if self.outgoing:
+                    # Reported only once: reading now ends with EOF.
+                    debug1('%r: uwrite: %s' % (self, e))
+                    self.write_failed = True
+                    self.nowrite()
+                else:
+                    self.seterr('uwrite: %s' % e)
                 return 0
 
     def write(self, buf):
@@ -403,6 +508,8 @@ class SockWrapper:
         if rb:
             self.buf.append(rb)
         if rb == b'':  # empty string means EOF; None means temporarily empty
+            if self.write_failed:
+                self.reset = True
             self.noread()
 
     def copy_to(self, outwrap):
@@ -412,7 +519,10 @@ class SockWrapper:
         while self.buf and not self.buf[0]:
             self.buf.pop(0)
         if not self.buf and self.shut_read:
-            outwrap.nowrite()
+            if self.reset:
+                outwrap.abort()
+            else:
+                outwrap.nowrite()
 
 
 class Handler:
@@ -816,6 +926,12 @@ class MuxWrapper(SockWrapper):
             self.shut_write = True
             self.maybe_close()
 
+    def abort(self):
+        if not (self.shut_read and self.shut_write):
+            self.mux.send(self.channel, CMD_TCP_RESET, b(''))
+            self.setnoread()
+            self.setnowrite()
+
     def maybe_close(self):
         if self.shut_read and self.shut_write:
             debug2('%r: closing connection' % self)
@@ -851,6 +967,11 @@ class MuxWrapper(SockWrapper):
             self.setnoread()
         elif cmd == CMD_TCP_STOP_SENDING:
             # Remote side already knows the status - set flag but don't notify
+            self.setnowrite()
+        elif cmd == CMD_TCP_RESET:
+            if not self.shut_read:  # else EOF came first
+                self.reset = True
+            self.setnoread()
             self.setnowrite()
         elif cmd == CMD_TCP_DATA:
             self.buf.append(data)
