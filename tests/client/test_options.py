@@ -472,3 +472,20 @@ def test_latency_buffer_size_accepts_positive_numbers():
     opt = sshuttle.options.parser.parse_args(
         ['--latency-buffer-size', '4096', '-r', 'example.invalid', '0/0'])
     assert opt.latency_buffer_size == 4096
+
+
+@pytest.mark.parametrize('value,auto_hosts,expected', [
+    (',foo,bar,', False, ['foo', 'bar']),
+    ('foo, ,bar,', False, ['foo', 'bar']),
+    (' , ', False, None),
+    (',', True, []),
+])
+def test_seed_hosts_drops_empty_items(value, auto_hosts, expected):
+    argv = ['sshuttle', '--seed-hosts', value, '-r', 'example.invalid', '0/0']
+    if auto_hosts:
+        argv.append('--auto-hosts')
+    with patch.object(sys, 'argv', argv), \
+            patch.dict('os.environ', {}, clear=True), \
+            patch.object(client, 'main', return_value=0) as main:
+        assert cmdline.main() == 0
+    assert main.call_args.args[10] == expected
