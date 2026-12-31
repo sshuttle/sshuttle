@@ -509,7 +509,6 @@ class Mux(Handler):
         self.got_host_req = self.got_host_list = None
         self.channels = {}
         self.chani = 0
-        self.want = 0
         self.inbuf = b('')
         self.outbuf = []
         self.fullness = 0
@@ -678,20 +677,20 @@ class Mux(Handler):
 
     def handle(self):
         self.fill()
-        while 1:
-            if len(self.inbuf) >= (self.want or HDR_LEN):
-                (s1, s2, channel, cmd, datalen) = \
-                    struct.unpack('!ccHHH', self.inbuf[:HDR_LEN])
-                assert s1 == b('S')
-                assert s2 == b('S')
-                self.want = datalen + HDR_LEN
-            if self.want and len(self.inbuf) >= self.want:
-                data = self.inbuf[HDR_LEN:self.want]
-                self.inbuf = self.inbuf[self.want:]
-                self.want = 0
-                self.got_packet(channel, cmd, data)
-            else:
+        # Copy the rest of the buffer once per read, not once per packet.
+        buf = self.inbuf
+        pos = 0
+        while len(buf) - pos >= HDR_LEN:
+            (s1, s2, channel, cmd, datalen) = \
+                struct.unpack_from('!ccHHH', buf, pos)
+            assert s1 == b('S')
+            assert s2 == b('S')
+            end = pos + HDR_LEN + datalen
+            if len(buf) < end:
                 break
+            self.got_packet(channel, cmd, buf[pos + HDR_LEN:end])
+            pos = end
+        self.inbuf = buf[pos:]
 
     def pre_select(self, r, w, x):
         # Once per round, so every channel gets its turn.
