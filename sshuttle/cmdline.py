@@ -9,7 +9,7 @@ import sshuttle.client as client
 import sshuttle.firewall as firewall
 import sshuttle.hostwatch as hostwatch
 import sshuttle.ssyslog as ssyslog
-from sshuttle.options import parser, parse_ipport
+from sshuttle.options import parser, parse_ipport, parse_list
 from sshuttle.helpers import family_ip_tuple, log, Fatal
 from sshuttle.sudoers import sudoers
 from sshuttle.namespace import enter_namespace
@@ -75,7 +75,8 @@ def main():
                 remotename = None
             nslist = [family_ip_tuple(ns) for ns in opt.ns_hosts]
             if opt.seed_hosts:
-                sh = re.split(r'[\s,]+', (opt.seed_hosts or "").strip())
+                sh = parse_list(opt.seed_hosts) or (
+                    [] if opt.auto_hosts else None)
             elif opt.auto_hosts:
                 sh = []
             else:
