@@ -23,22 +23,24 @@ def _notify(message):
 
     addr = '\0' + addr[1:] if addr[0] == '@' else addr
 
-    try:
-        sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
-    except (OSError, IOError) as e:
-        debug1("Error creating socket to notify systemd: %s" % e)
-        return False
-
     if not message:
         return False
 
     assert isinstance(message, bytes)
 
     try:
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    except (OSError, IOError) as e:
+        debug1("Error creating socket to notify systemd: %s" % e)
+        return False
+
+    try:
         return (sock.sendto(message, addr) > 0)
     except (OSError, IOError) as e:
         debug1("Error notifying systemd: %s" % e)
         return False
+    finally:
+        sock.close()
 
 
 def send(*messages):
