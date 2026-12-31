@@ -145,7 +145,7 @@ def test_startup_port_bookkeeping(ports, dns, flush_dns, udp, error, failing_cal
     tcp.bind.assert_called_once_with(*expected)
     if udp:
         listeners[listeners.index(tcp) + 1].bind.assert_called_once_with(*expected)
-    tcp.listen.assert_called_once_with(10)
+    tcp.listen.assert_called_once_with(socket.SOMAXCONN)
     if error:
         listeners[0].close.assert_called_once_with()
         if udp:

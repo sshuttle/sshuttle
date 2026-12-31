@@ -1198,7 +1198,8 @@ def main(listenip_v6, listenip_v4,
                 udp_listener.bind(lv6, lv4)
             # With SO_REUSEADDR, a port another process just bound may only
             # be reported as busy here, so this has to stay in the search.
-            tcp_listener.listen(10)
+            # A full queue drops the SYN, and the client retries after 1 s.
+            tcp_listener.listen(socket.SOMAXCONN)
             bound = True
             used_ports.update(p for p in (redirectport_v6, redirectport_v4) if p)
             break
