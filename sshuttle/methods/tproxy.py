@@ -183,6 +183,9 @@ class Method(BaseMethod):
         # match only the nameserver itself: /32 for IPv4, /128 for IPv6
         host_prefix = 32 if family == socket.AF_INET else 128
         for _, ip in [i for i in nslist if i[0] == family]:
+            # A link-local nameserver carries a zone id (fe80::1%eth0),
+            # which ip6tables does not accept in an address match.
+            ip = ip.split('%', 1)[0]
             _ipt('-A', mark_chain, '-j', 'MARK', '--set-mark', tmark,
                  '--dest', '%s/%d' % (ip, host_prefix),
                  '-m', 'udp', '-p', 'udp', '--dport', '53')

@@ -427,3 +427,38 @@ def test_setup_firewall(mock_ipt_chain_exists, mock_ipt):
     ]
     mock_ipt_chain_exists.reset_mock()
     mock_ipt.reset_mock()
+
+
+@patch('sshuttle.methods.tproxy.ipt')
+@patch('sshuttle.methods.tproxy.ipt_chain_exists')
+def test_setup_firewall_scoped_nameserver(mock_ipt_chain_exists, mock_ipt):
+    """The zone id of a link-local nameserver is left out of the ip6tables rules."""
+    mock_ipt_chain_exists.return_value = False
+    method = get_method('tproxy')
+
+    method.setup_firewall(
+        1024, 1026,
+        [(AF_INET6, u'fe80::e5a2%wlp3s0'),
+         (AF_INET6, u'2404:6800:4004:80c::33')],
+        AF_INET6,
+        [(AF_INET6, 64, False, u'2404:6800:4004:80c::', 0, 0)],
+        False,
+        None,
+        None,
+        '0x01')
+
+    dns_rules = [c for c in mock_ipt.mock_calls if '53' in c.args]
+    assert dns_rules == [
+        call(AF_INET6, 'mangle', '-A', 'sshuttle-m-1024', '-j', 'MARK',
+             '--set-mark', '0x01', '--dest', u'fe80::e5a2/128',
+             '-m', 'udp', '-p', 'udp', '--dport', '53'),
+        call(AF_INET6, 'mangle', '-A', 'sshuttle-t-1024', '-j', 'TPROXY',
+             '--tproxy-mark', '0x01', '--dest', u'fe80::e5a2/128',
+             '-m', 'udp', '-p', 'udp', '--dport', '53', '--on-port', '1026'),
+        call(AF_INET6, 'mangle', '-A', 'sshuttle-m-1024', '-j', 'MARK',
+             '--set-mark', '0x01', '--dest', u'2404:6800:4004:80c::33/128',
+             '-m', 'udp', '-p', 'udp', '--dport', '53'),
+        call(AF_INET6, 'mangle', '-A', 'sshuttle-t-1024', '-j', 'TPROXY',
+             '--tproxy-mark', '0x01', '--dest', u'2404:6800:4004:80c::33/128',
+             '-m', 'udp', '-p', 'udp', '--dport', '53', '--on-port', '1026'),
+    ]
