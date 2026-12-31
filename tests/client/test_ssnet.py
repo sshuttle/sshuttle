@@ -1,3 +1,4 @@
+import errno
 import gc
 import queue
 import select
@@ -206,6 +207,24 @@ def test_select_without_poll_still_refuses_high_descriptors(
     monkeypatch.delattr(select, 'poll', raising=False)
     with pytest.raises(ValueError):
         ssnet._select([a], [], [], 0)
+
+
+def test_connect_dst_sets_nodelay():
+    with socket.create_server(('127.0.0.1', 0)) as server:
+        wrap = ssnet.connect_dst(socket.AF_INET, *server.getsockname())
+        try:
+            assert wrap.rsock.getsockopt(socket.IPPROTO_TCP,
+                                         socket.TCP_NODELAY)
+        finally:
+            wrap.rsock.close()
+
+
+def test_set_nodelay_survives_a_closed_connection():
+    sock = Mock()
+    sock.setsockopt.side_effect = OSError(errno.EINVAL, 'Invalid argument')
+    ssnet.set_nodelay(sock)
+    sock.setsockopt.assert_called_once_with(
+        socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
 
 
 def test_proxy_reads_an_idle_connection_only_when_it_is_ready():

@@ -795,9 +795,19 @@ class MuxWrapper(SockWrapper):
                             % (cmd, len(data)))
 
 
+def set_nodelay(sock):
+    """Send small writes at once instead of waiting for the last ACK."""
+    try:
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    except OSError as e:
+        # macOS refuses this once the peer has closed the connection.
+        debug2('could not set TCP_NODELAY: %s' % e)
+
+
 def connect_dst(family, ip, port):
     debug2('Connecting to %s:%d' % (ip, port))
     outsock = socket.socket(family)
+    set_nodelay(outsock)
 
     return SockWrapper(outsock, outsock,
                        connect_to=(ip, port),
