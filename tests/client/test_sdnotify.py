@@ -17,10 +17,12 @@ def test_notify_socket_not_there(mock_get):
     assert not sshuttle.sdnotify.send(sshuttle.sdnotify.ready())
 
 
+@patch('sshuttle.sdnotify.socket.socket')
 @patch('sshuttle.sdnotify.os.environ.get')
-def test_notify_no_message(mock_get):
+def test_notify_no_message(mock_get, mock_socket):
     mock_get.return_value = '/run/valid_path'
     assert not sshuttle.sdnotify.send()
+    mock_socket.assert_not_called()
 
 
 @patch('sshuttle.sdnotify.socket.socket')
@@ -46,6 +48,7 @@ def test_notify_sendto_error(mock_get, mock_socket):
     assert sock.sendto.mock_calls == [
         call(message, socket_path),
     ]
+    sock.close.assert_called_once_with()
 
 
 @patch('sshuttle.sdnotify.socket.socket')
@@ -63,3 +66,4 @@ def test_notify(mock_get, mock_socket):
     assert sock.sendto.mock_calls == [
         call(b'\n'.join(messages), socket_path),
     ]
+    sock.close.assert_called_once_with()
