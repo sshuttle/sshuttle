@@ -204,12 +204,9 @@ def _check_netstat():
 
     # The same IPs may appear multiple times. Consolidate them so the
     # debug message doesn't print the same IP repeatedly.
-    ip_list = []
-    for ip in re.findall(r'\d+\.\d+\.\d+\.\d+', content):
-        if ip not in ip_list:
-            ip_list.append(ip)
+    ips = set(re.findall(r'\d+\.\d+\.\d+\.\d+', content))
 
-    for ip in sorted(ip_list):
+    for ip in sorted(ips):
         debug3('<    %s' % ip)
         check_host(ip)
 
@@ -257,19 +254,19 @@ def hw_main(seed_hosts, auto_hosts):
         # For each item in the queue
         for t, last_polled in list(queue.items()):
             (op, args) = t
-            if not _stdin_still_ok(0):
-                break
 
             # Determine if we need to run.
             maxtime = POLL_TIME
             # netstat runs more often than other jobs
             if op == _check_netstat:
                 maxtime = NETSTAT_POLL_TIME
+            if now - last_polled <= maxtime:
+                continue
 
-            # Check if this jobs needs to run.
-            if now - last_polled > maxtime:
-                queue[t] = time.time()
-                op(*args)
+            if not _stdin_still_ok(0):
+                break
+            queue[t] = time.time()
+            op(*args)
             try:
                 sys.stdout.flush()
             except IOError:
