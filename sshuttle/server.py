@@ -308,15 +308,14 @@ class UdpProxy(Handler):
 
     def callback(self, sock):
         try:
-            data, peer = sock.recvfrom(4096)
+            data, peer = sock.recvfrom(ssnet.MAX_MUX_DATA)
         except socket.error:
             _, e = sys.exc_info()[:2]
             # recvfrom() failed, so there is no peer to name
             log('UDP recv: %s' % e)
             return
         debug2('UDP response: %d bytes' % len(data))
-        hdr = b("%s,%r," % (peer[0], peer[1]))
-        self.mux.send(self.chan, ssnet.CMD_UDP_DATA, hdr + data)
+        self.mux.send_udp_data(self.chan, peer, data)
 
 
 def main(latency_control, latency_buffer_size, auto_hosts, to_nameserver,

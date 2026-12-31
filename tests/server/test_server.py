@@ -183,6 +183,24 @@ def test_udpproxy_survives_a_failed_recv():
     assert 'Connection reset by peer' in mock_log.call_args[0][0]
 
 
+@pytest.mark.parametrize("size", [4096, 4097, 65507])
+def test_udpproxy_forwards_a_large_reply_whole(size):
+    mux = ssnet.Mux(Mock(), Mock())
+    mux.outbuf = []
+    payload = b'x' * (size - 1) + b'$'
+    h = sshuttle.server.UdpProxy(mux, 5, socket.AF_INET)
+    with h.sock, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as peer:
+        h.sock.settimeout(5)
+        h.sock.bind(('127.0.0.1', 0))
+        peer.bind(('127.0.0.1', 0))
+        port = peer.getsockname()[1]
+        peer.sendto(payload, h.sock.getsockname())
+        h.callback(h.sock)
+
+    assert mux.outbuf == [
+        _packet(5, ssnet.CMD_UDP_DATA, b'127.0.0.1,%d,' % port + payload)]
+
+
 def test_start_hostwatch_without_fork(monkeypatch):
     """A server without os.fork (Windows) skips hostwatch instead of crashing."""
     monkeypatch.delattr(sshuttle.server.os, 'fork')
