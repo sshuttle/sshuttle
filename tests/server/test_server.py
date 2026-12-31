@@ -251,6 +251,7 @@ def test_server_survives_running_out_of_file_descriptors(opening, monkeypatch):
     resource = pytest.importorskip('resource')
     monkeypatch.setattr(sshuttle.helpers, 'logprefix',
                         sshuttle.helpers.logprefix)
+    monkeypatch.setattr(ssnet, 'time', Mock(monotonic=lambda: 1.0))
     ours, theirs = socket.socketpair()
     stdio = [theirs.makefile('rb', buffering=0),
              theirs.makefile('wb', buffering=0)]
@@ -273,7 +274,7 @@ def test_server_survives_running_out_of_file_descriptors(opening, monkeypatch):
                 hogs.append(os.open(os.devnull, os.O_RDONLY))
         except OSError:
             pass
-        alive = (0, ssnet.CMD_PONG, b'alive?')
+        alive = (0, ssnet.CMD_PONG, b'alive? 1.000000')
         ours.sendall(b''.join(_packet(*p) for p in opening) +
                      _packet(0, ssnet.CMD_PING, b'alive?'))
         replies = _read_packets(ours, alive)
