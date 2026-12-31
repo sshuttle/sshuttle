@@ -232,3 +232,32 @@ def test_group_uses_suppl_groups(mock_ipt_chain_exists, mock_ipt):
     method.restore_firewall(1024, AF_INET, False, None, '1234')
     assert call(AF_INET, 'mangle', '-D', 'OUTPUT', *owner_args) \
         in mock_ipt.mock_calls
+
+
+@patch('sshuttle.methods.nat.ipt')
+@patch('sshuttle.methods.nat.ipt_chain_exists')
+def test_setup_firewall_scoped_nameserver(mock_ipt_chain_exists, mock_ipt):
+    """The zone id of a link-local nameserver is left out of the ip6tables rule."""
+    mock_ipt_chain_exists.return_value = False
+    method = get_method('nat')
+
+    method.setup_firewall(
+        1024, 1026,
+        [(AF_INET6, u'fe80::e5a2%wlp3s0'),
+         (AF_INET6, u'2404:6800:4004:80c::33')],
+        AF_INET6,
+        [(AF_INET6, 64, False, u'2404:6800:4004:80c::', 0, 0)],
+        False,
+        None,
+        None,
+        '0x01')
+
+    dns_rules = [c for c in mock_ipt.mock_calls if '53' in c.args]
+    assert dns_rules == [
+        call(AF_INET6, 'nat', '-A', 'sshuttle-1024', '-j', 'REDIRECT',
+             '--dest', u'fe80::e5a2', '-p', 'udp',
+             '--dport', '53', '--to-ports', '1026'),
+        call(AF_INET6, 'nat', '-A', 'sshuttle-1024', '-j', 'REDIRECT',
+             '--dest', u'2404:6800:4004:80c::33', '-p', 'udp',
+             '--dport', '53', '--to-ports', '1026'),
+    ]
