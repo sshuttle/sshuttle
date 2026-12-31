@@ -1,10 +1,12 @@
 sshuttle: where transparent proxy meets VPN meets ssh
 =====================================================
 
-As far as I know, sshuttle is the only program that solves the following
-common case:
+sshuttle transparently routes selected network traffic from your computer
+through a remote SSH server. Applications generally do not need per-application
+proxy settings, and you do not need to configure a separate VPN or create an SSH
+forward for every destination.
 
-- Your client machine (or router) is Linux, FreeBSD, MacOS, or `Windows <https://sshuttle.readthedocs.io/en/stable/windows.html>`_ (experimental).
+It is a good fit when:
 
 - You have access to a remote network via ssh.
 
@@ -26,6 +28,8 @@ common case:
   TCP-over-TCP, which has `terrible performance`_.
 
 .. _terrible performance: https://sshuttle.readthedocs.io/en/stable/how-it-works.html
+
+The client runs on Linux, FreeBSD, macOS, or `Windows <https://sshuttle.readthedocs.io/en/stable/windows.html>`_ (experimental). See the `platform requirements <https://sshuttle.readthedocs.io/en/stable/requirements.html>`_ for firewall and privilege details.
 
 Obtaining sshuttle
 ------------------
