@@ -296,6 +296,74 @@ def test_server_survives_running_out_of_file_descriptors(opening, monkeypatch):
     theirs.close()
 
 
+class _NoIPv6Socket(socket.socket):
+    """socket.socket on a kernel without IPv6 (Linux ipv6.disable=1)."""
+
+    def __init__(self, family=-1, *args, **kwargs):
+        if family == socket.AF_INET6:
+            raise OSError(errno.EAFNOSUPPORT,
+                          'Address family not supported by protocol')
+        super().__init__(family, *args, **kwargs)
+
+
+@pytest.mark.parametrize("opening", [
+    [(1, ssnet.CMD_TCP_CONNECT, b'%d,2001:db8::1,80' % socket.AF_INET6)],
+    [(2, ssnet.CMD_UDP_OPEN, b'%d' % socket.AF_INET6),
+     (2, ssnet.CMD_UDP_DATA, b'2001:db8::1,9,payload')],
+    [(3, ssnet.CMD_DNS_REQ, b'query')],
+], ids=['tcp', 'udp', 'dns'])
+def test_server_survives_ipv6_when_the_kernel_has_none(opening, monkeypatch):
+    """One IPv6 connection must not end the tunnel for all the others."""
+    monkeypatch.setattr(sshuttle.helpers, 'logprefix',
+                        sshuttle.helpers.logprefix)
+    monkeypatch.setattr(ssnet, 'time', Mock(monotonic=lambda: 1.0))
+    monkeypatch.setattr(socket, 'socket', _NoIPv6Socket)
+    ours, theirs = socket.socketpair()
+    stdio = [theirs.makefile('rb', buffering=0),
+             theirs.makefile('wb', buffering=0)]
+    with patch.object(sshuttle.server.io, 'FileIO', side_effect=stdio):
+        server = threading.Thread(
+            target=sshuttle.server.main,
+            args=(False, ssnet.LATENCY_BUFFER_SIZE, False, '2001:db8::53@53',
+                  False), daemon=True)
+        server.start()
+        ready = (0, ssnet.CMD_ROUTES, b'')
+        assert ready in _read_packets(ours, ready)
+
+    alive = (0, ssnet.CMD_PONG, b'alive? 1.000000')
+    ours.sendall(b''.join(_packet(*p) for p in opening) +
+                 _packet(0, ssnet.CMD_PING, b'alive?'))
+    replies = _read_packets(ours, alive)
+
+    assert alive in replies
+    if opening[0][1] == ssnet.CMD_TCP_CONNECT:
+        # the client is told that the connection is over
+        assert (1, ssnet.CMD_TCP_EOF, b'') in replies
+        assert (1, ssnet.CMD_TCP_STOP_SENDING, b'') in replies
+    ours.sendall(_packet(0, ssnet.CMD_EXIT))
+    server.join(5)
+    assert not server.is_alive()
+    ours.close()
+    theirs.close()
+
+
+def test_dnsproxy_skips_an_ipv6_nameserver_when_the_kernel_has_no_ipv6():
+    usable = Mock()
+    nameservers = [(socket.AF_INET6, '2001:db8::53'),
+                   (socket.AF_INET, '192.0.2.53')]
+    with patch('sshuttle.server.socket.socket',
+               side_effect=[OSError(errno.EAFNOSUPPORT,
+                                    'Address family not supported by '
+                                    'protocol'), usable]), \
+            patch('sshuttle.server.get_random_nameserver',
+                  side_effect=nameservers):
+        h = sshuttle.server.DnsProxy(Mock(), 5, b'query', None)
+
+    usable.connect.assert_called_once_with(('192.0.2.53', 53))
+    usable.send.assert_called_once_with(b'query')
+    assert h.socks == [usable]
+
+
 def test_server_opens_udp_channel_with_another_platforms_af_inet6(monkeypatch):
     """UDP_OPEN carries the client's AF_INET6, which is 10 on Linux, 30 on
     macOS and 28 on FreeBSD, so the server can't use that number as it is."""
