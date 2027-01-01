@@ -489,3 +489,28 @@ def test_seed_hosts_drops_empty_items(value, auto_hosts, expected):
             patch.object(client, 'main', return_value=0) as main:
         assert cmdline.main() == 0
     assert main.call_args.args[10] == expected
+
+
+@pytest.mark.parametrize('value, expected', [
+    ("'", "'"),
+    ('"', '"'),
+    ("''", ""),
+    ('""', ""),
+    ("'foo'", "foo"),
+    ('"foo"', "foo"),
+    ("'foo\"", "'foo\""),
+    ("", ""),
+])
+def test_strip_quotes(value, expected):
+    assert sshuttle.options.strip_quotes(value) == expected
+
+
+@pytest.mark.parametrize('line, expected', [
+    ("'", ["'"]),
+    ('"', ['"']),
+    ("-e '", ["-e", "'"]),
+    ('-e "', ["-e", '"']),
+])
+def test_convert_arg_line_to_args_keeps_single_quote(line, expected):
+    parser = sshuttle.options.MyArgumentParser()
+    assert parser.convert_arg_line_to_args(line) == expected

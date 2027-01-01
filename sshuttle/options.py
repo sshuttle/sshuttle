@@ -185,8 +185,10 @@ class Concat(Action):
 # might copy the quotes they used on the command line into the config
 # file. We ignore these if the text starts and ends with the same quote.
 def strip_quotes(s):
-    if s.startswith("'") and s.endswith("'") or \
-       s.startswith('"') and s.endswith('"'):
+    if len(s) >= 2 and (
+        s.startswith("'") and s.endswith("'") or
+        s.startswith('"') and s.endswith('"')
+    ):
         return s[1:-1]
     return s
 
