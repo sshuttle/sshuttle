@@ -32,7 +32,8 @@ except IOError:
 
 
 def _is_ip(s):
-    return re.match(r'\d+\.\d+\.\d+\.\d+$', s)
+    m = re.match(r'(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\Z', s)
+    return bool(m) and all(int(g) <= 255 for g in m.groups())
 
 
 def write_host_cache():
@@ -82,7 +83,7 @@ def read_host_cache():
             name = re.sub(r'[^-\w\.]', '-', name, flags=re.ASCII).strip()
             # Remove characters that shouldn't be in IP
             ip = re.sub(r'[^0-9.]', '', ip).strip()
-            if name and ip:
+            if name and _is_ip(ip):
                 found_host(name, ip, source='')
     f.close()
     global SHOULD_WRITE_CACHE

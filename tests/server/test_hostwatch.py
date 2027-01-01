@@ -86,6 +86,32 @@ def test_read_host_cache_non_utf8(tmp_path):
     assert hostwatch.hostnames["example"] == "10.0.0.2"
 
 
+def test_read_host_cache_skips_invalid_ips(tmp_path):
+    (tmp_path / "hosts").write_text(
+        "dots,...\n"
+        "short,10.0.0\n"
+        "long,10.0.0.1.2\n"
+        "huge,999.0.0.1\n"
+        "valid,10.0.0.2\n"
+    )
+    hostwatch.read_host_cache()
+    assert hostwatch.hostnames == {"valid": "10.0.0.2"}
+
+
+@pytest.mark.parametrize("ip, expected", [
+    ("10.0.0.1", True),
+    ("0.0.0.0", True),
+    ("255.255.255.255", True),
+    ("256.0.0.1", False),
+    ("10.0.0.999", False),
+    ("10.0.0.1.2", False),
+    ("10.0.0.1\n", False),
+    ("...", False),
+])
+def test_is_ip(ip, expected):
+    assert bool(hostwatch._is_ip(ip)) is expected
+
+
 def test_exact_hostname_not_overwritten_by_derived_fqdn_alias(capsys):
     hostwatch.found_host("remote1", "172.22.18.80")
     hostwatch.found_host("remote1.net.local.org", "172.22.18.80")
