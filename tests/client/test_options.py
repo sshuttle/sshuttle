@@ -135,6 +135,19 @@ def test_parse_subnetport_ip6_dotted_quad():
         == [(socket.AF_INET6, '64:ff9b::c000:200', 120, 80, 80)]
 
 
+@pytest.mark.parametrize('s', [
+    '[::1',
+    '::1]',
+    '[::1/64:80',
+    '::1/64]:80',
+    '[fc00::/64',
+    'fc00::/64]',
+])
+def test_parse_subnetport_ip6_mismatched_brackets(s):
+    with pytest.raises(Fatal, match='not a valid address/mask:port format'):
+        sshuttle.options.parse_subnetport(s)
+
+
 def test_parse_subnetport_port_out_of_range():
     assert sshuttle.options.parse_subnetport('10.0.0.0/8:1-65535') \
         == [(socket.AF_INET, '10.0.0.0', 8, 1, 65535)]
