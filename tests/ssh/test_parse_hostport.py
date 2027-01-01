@@ -40,3 +40,14 @@ def test_username_and_host():
 def test_invalid_port(rhostport):
     with pytest.raises(Fatal, match="does not have a valid port"):
         parse_hostport(rhostport)
+
+
+@pytest.mark.parametrize("rhostport", [
+    "[:22",
+    "[::1",
+    "::1]",
+    "user@[::1",
+])
+def test_invalid_ipv6_brackets(rhostport):
+    with pytest.raises(Fatal, match="not a valid host:port format"):
+        parse_hostport(rhostport)
