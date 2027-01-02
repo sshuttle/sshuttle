@@ -23,6 +23,11 @@ from sshuttle.helpers import b, log, debug1, debug2, debug3, Fatal, \
 # (ENFILE) has no file descriptor left.
 OUT_OF_FILES = (errno.EMFILE, errno.ENFILE)
 
+# What socket() fails with when only the connection, UDP flow or DNS request
+# that needs it has to be given up. EAFNOSUPPORT is an IPv6 socket on a kernel
+# without IPv6 (e.g. Linux booted with ipv6.disable=1).
+NO_SOCKET = OUT_OF_FILES + (errno.EAFNOSUPPORT,)
+
 
 def _ipmatch(ipstr):
     # FIXME: IPv4 only
@@ -232,6 +237,11 @@ class DnsProxy(Handler):
             family, sockaddr = self._addrinfo(peer, port)
             sock = socket.socket(family, socket.SOCK_DGRAM)
         except OSError as e:
+            if e.errno == errno.EAFNOSUPPORT:
+                # an IPv6 nameserver, but no IPv6 here; try another one.
+                debug2('DNS send to %r: %s' % (peer, e))
+                self.try_send()
+                return
             if e.errno not in OUT_OF_FILES:
                 raise
             log('warning: too many open files.  Discarded DNS request.')
@@ -402,10 +412,10 @@ def main(latency_control, latency_buffer_size, auto_hosts, to_nameserver,
             try:
                 outwrap = ssnet.connect_dst(family, dstip, dstport)
             except OSError as e:
-                if e.errno not in OUT_OF_FILES:
+                if e.errno not in NO_SOCKET:
                     raise
-                log('warning: too many open files.  Discarded connection '
-                    'to %s:%d.' % (dstip, dstport))
+                log('warning: %s.  Discarded connection to %s:%d.'
+                    % (e.strerror, dstip, dstport))
                 # Nothing will come from us, and we want nothing more.
                 mux.send(channel, ssnet.CMD_TCP_EOF, b(''))
                 mux.send(channel, ssnet.CMD_TCP_STOP_SENDING, b(''))
@@ -460,10 +470,10 @@ def main(latency_control, latency_buffer_size, auto_hosts, to_nameserver,
                 try:
                     h = UdpProxy(mux, channel, family)
                 except OSError as e:
-                    if e.errno not in OUT_OF_FILES:
+                    if e.errno not in NO_SOCKET:
                         raise
-                    log('warning: too many open files.  Discarded UDP '
-                        'channel %d.' % channel)
+                    log('warning: %s.  Discarded UDP channel %d.'
+                        % (e.strerror, channel))
                     del mux.channels[channel]
                     return
                 handlers.append(h)
