@@ -210,7 +210,11 @@ def parse_hostport(rhostport):
             host = str(ipaddress.ip_address(host))
         except ValueError:
             # if that fails parse as URL to get the port
-            parsed = urlparse('//{}'.format(host))
+            try:
+                parsed = urlparse('//{}'.format(host))
+            except ValueError:
+                raise Fatal("--remote %r is not a valid host:port format"
+                            % rhostport)
             try:
                 host = str(ipaddress.ip_address(parsed.hostname))
             except ValueError:
