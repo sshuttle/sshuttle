@@ -1,5 +1,48 @@
 # Changelog
 
+## [2.1.1](https://github.com/sshuttle/sshuttle/compare/v2.1.0...v2.1.1) (2027-01-02)
+
+
+### Bug Fixes
+
+* close failed DNS proxy socket in callback ([#1406](https://github.com/sshuttle/sshuttle/issues/1406)) ([9ec1d44](https://github.com/sshuttle/sshuttle/commit/9ec1d444567d1bb9cfc604ebb042a4756c76b112))
+* close systemd notify socket and skip creating it without a message ([#1400](https://github.com/sshuttle/sshuttle/issues/1400)) ([7bd610a](https://github.com/sshuttle/sshuttle/commit/7bd610a2c23a8fbb0eb5a6bbad1ca3a892914f94))
+* don't cut off UDP packets larger than 4096 bytes ([#1389](https://github.com/sshuttle/sshuttle/issues/1389)) ([1e1e3f7](https://github.com/sshuttle/sshuttle/commit/1e1e3f74f62ea4fdb56df5d86a75f55cb7748ada))
+* don't fail on a subnet file that isn't valid UTF-8 ([#1367](https://github.com/sshuttle/sshuttle/issues/1367)) ([f7b99df](https://github.com/sshuttle/sshuttle/commit/f7b99dfb218f20091c408075cab553daeabf7b6e))
+* drop empty entries when parsing --seed-hosts ([#1401](https://github.com/sshuttle/sshuttle/issues/1401)) ([f9517bd](https://github.com/sshuttle/sshuttle/commit/f9517bd0690b6673b99338dcc620274aea47cd5b))
+* drop the zone id of a link-local nameserver from nat and tproxy rules ([#1399](https://github.com/sshuttle/sshuttle/issues/1399)) ([eaf10da](https://github.com/sshuttle/sshuttle/commit/eaf10daf5c25a963cc3be26ba63334c7634031ab))
+* exit cleanly when the --listen address can't be used ([#1387](https://github.com/sshuttle/sshuttle/issues/1387)) ([dc7a918](https://github.com/sshuttle/sshuttle/commit/dc7a918b08f513fb54a573638ed4fa3358b2e4be))
+* guard MuxWrapper cleanup and peername lookup on failed init ([#1388](https://github.com/sshuttle/sshuttle/issues/1388)) ([7c2f76e](https://github.com/sshuttle/sshuttle/commit/7c2f76ee1f810e86dd5e590499c5a0bdcbbd2df8))
+* handle channel exhaustion for DNS/UDP ([#1376](https://github.com/sshuttle/sshuttle/issues/1376)) ([c2eea2f](https://github.com/sshuttle/sshuttle/commit/c2eea2f6f97d26a175c85381dc6bf0266adbc679))
+* ignore empty --ns-hosts entries ([#1375](https://github.com/sshuttle/sshuttle/issues/1375)) ([bdcef76](https://github.com/sshuttle/sshuttle/commit/bdcef7633e7815fd105d5b97740e6b5e15db8c92))
+* keep a lone quote character in strip_quotes ([#1402](https://github.com/sshuttle/sshuttle/issues/1402)) ([a3f2063](https://github.com/sshuttle/sshuttle/commit/a3f20630919445a9492fe298d5610fd418bb3f00))
+* keep the server running when it has no IPv6 ([#1407](https://github.com/sshuttle/sshuttle/issues/1407)) ([ffdbb3a](https://github.com/sshuttle/sshuttle/commit/ffdbb3a55468da08f9a1172ab2528292471d3dcd))
+* pass on connection resets from the remote end ([#1398](https://github.com/sshuttle/sshuttle/issues/1398)) ([ecaf58f](https://github.com/sshuttle/sshuttle/commit/ecaf58f3ff2b1cc9a462c540e176d6a8bf6a76e5))
+* raise Fatal for mismatched brackets in parse_hostport ([#1405](https://github.com/sshuttle/sshuttle/issues/1405)) ([5426c02](https://github.com/sshuttle/sshuttle/commit/5426c02ff5c94915ee63e2ea025441b30adfd564))
+* reject a latency buffer size below 1 ([#1394](https://github.com/sshuttle/sshuttle/issues/1394)) ([f643c7e](https://github.com/sshuttle/sshuttle/commit/f643c7eef6c05b07f470c06b00709b8bc982e087))
+* reject mismatched brackets in IPv6 subnet specs ([#1403](https://github.com/sshuttle/sshuttle/issues/1403)) ([91a8f8a](https://github.com/sshuttle/sshuttle/commit/91a8f8a8a5c18e41b0539e1497e6e31b6d5d867a))
+* skip netsh route table headers ([#1378](https://github.com/sshuttle/sshuttle/issues/1378)) ([dbf15b9](https://github.com/sshuttle/sshuttle/commit/dbf15b9783fc714874884171b3b01aac8df23b5f))
+* survive a failed UDP recvfrom ([#1377](https://github.com/sshuttle/sshuttle/issues/1377)) ([1d38af7](https://github.com/sshuttle/sshuttle/commit/1d38af7d21bdcc0efd2ac31d64b274a03df6cc21))
+* **tproxy:** reuse bound listener socket when send_udp hits EADDRINUSE ([#1383](https://github.com/sshuttle/sshuttle/issues/1383)) ([571c667](https://github.com/sshuttle/sshuttle/commit/571c6677932ed47670cbdd52ffe85a19163d7e88))
+* use ss in hostwatch when the server has no netstat ([#1384](https://github.com/sshuttle/sshuttle/issues/1384)) ([4e074fe](https://github.com/sshuttle/sshuttle/commit/4e074fef7b44543f2a466b314f5552be6e165a6f)), refs [#350](https://github.com/sshuttle/sshuttle/issues/350)
+* use the --ssh-cmd options to find the SSH endpoint to exclude ([#1380](https://github.com/sshuttle/sshuttle/issues/1380)) ([7dc6265](https://github.com/sshuttle/sshuttle/commit/7dc626583da510a867a1f1c90f2b9bc6ea115292))
+* validate IPv4 addresses in hostwatch ([#1404](https://github.com/sshuttle/sshuttle/issues/1404)) ([c39b821](https://github.com/sshuttle/sshuttle/commit/c39b821d9580844fc498b3fa728623115da7b7ff))
+
+
+### Performance Improvements
+
+* accept bursts of new connections without a 1 s delay ([#1390](https://github.com/sshuttle/sshuttle/issues/1390)) ([e12a655](https://github.com/sshuttle/sshuttle/commit/e12a655d68632e4c1cbb3145e86771cb0a37e9c9))
+* do less work for idle tunneled connections ([#1393](https://github.com/sshuttle/sshuttle/issues/1393)) ([ff4e663](https://github.com/sshuttle/sshuttle/commit/ff4e663026d8fe8391859e4026a5772916424862))
+* do not poll stdin for every known host each second ([#1396](https://github.com/sshuttle/sshuttle/issues/1396)) ([a01b1cd](https://github.com/sshuttle/sshuttle/commit/a01b1cdaebb56569d2c23ff87a093ee188a0c8fa))
+* let latency control send while PINGs are in flight ([#1392](https://github.com/sshuttle/sshuttle/issues/1392)) ([22cf419](https://github.com/sshuttle/sshuttle/commit/22cf419ccca4f424f66057a08392a0c967561ea7))
+* parse mux packets without copying the rest of the buffer ([#1395](https://github.com/sshuttle/sshuttle/issues/1395)) ([737836d](https://github.com/sshuttle/sshuttle/commit/737836dbc1053675e60db95dfa0db40ebd50fceb))
+* set TCP_NODELAY on tunneled connections ([#1391](https://github.com/sshuttle/sshuttle/issues/1391)) ([7ab5384](https://github.com/sshuttle/sshuttle/commit/7ab5384714aeb112d386af068ef0cba38e730ee1))
+
+
+### Documentation
+
+* explain how to use passphrase-protected SSH keys ([#1371](https://github.com/sshuttle/sshuttle/issues/1371)) ([7e624dc](https://github.com/sshuttle/sshuttle/commit/7e624dc90e02b917c19ce375eef1a3a4eb539e01))
+
 ## [2.1.0](https://github.com/sshuttle/sshuttle/compare/v2.0.0...v2.1.0) (2026-12-15)
 
 
