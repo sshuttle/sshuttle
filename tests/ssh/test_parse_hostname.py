@@ -94,3 +94,41 @@ def test_ssh_cmd_options(ssh_cmd, remote_ssh, jump_ssh):
             ("192.0.2.1", "192.0.2.7", None, 2222)
     assert [call.args[0] for call in run.call_args_list] == \
         [remote_ssh + ["-G", "target"], jump_ssh + ["-G", "bastion"]]
+
+
+# 'ssh -G' has to get the same user and port as the real connection.
+@pytest.mark.parametrize("remotename, args", [
+    ("target", ["target"]),
+    ("alice@target", ["alice@target"]),
+    ("alice:secret@target", ["alice@target"]),
+    ("target:2222", ["-p", "2222", "target"]),
+    ("alice@target:2222", ["-p", "2222", "alice@target"]),
+    ("alice@[2001:db8::1]:2222", ["-p", "2222", "alice@2001:db8::1"]),
+])
+def test_user_and_port(remotename, args):
+    result = Mock(returncode=0, stdout="hostname 192.0.2.1\nport 2222\n")
+    with patch.object(ssh.ssubprocess, "run", return_value=result) as run:
+        assert ssh.parse_hostname(remotename) == \
+            ("192.0.2.1", None, None, 2222)
+    assert [call.args[0] for call in run.call_args_list] == \
+        [["ssh", "-G"] + args]
+
+
+# A port given with -r is the port of the remote, not of the jump host.
+def test_port_with_proxyjump():
+    remote = Mock(returncode=0, stdout="hostname 192.0.2.1\nport 2022\n"
+                                       "proxyjump bastion\n")
+    jump = Mock(returncode=0, stdout="hostname 192.0.2.7\nport 2222\n")
+    with patch.object(ssh.ssubprocess, "run", side_effect=[remote, jump]):
+        assert ssh.parse_hostname("target:2022") == \
+            ("192.0.2.1", "192.0.2.7", None, 2222)
+
+
+# Without a usable 'ssh -G', what was given with -r is all we know.
+@pytest.mark.parametrize("remotename, port", [
+    ("alice@target:2222", 2222),
+    ("alice@target", 22),
+])
+def test_ssh_not_usable(remotename, port):
+    with patch.object(ssh.ssubprocess, "run", side_effect=OSError):
+        assert ssh.parse_hostname(remotename) == ("target", None, None, port)

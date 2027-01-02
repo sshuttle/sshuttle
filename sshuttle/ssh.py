@@ -68,13 +68,9 @@ def parse_hostname(remotename, ssh_cmd=None):
     If a ProxyJump is used, port is the port of the first jump host,
     because that is where ssh connects to.
     """
-    _, _, port, host = parse_hostport(remotename)
+    username, _, port, host = parse_hostport(remotename)
     if not host:
         return None, None, None, port
-
-    # Avoid running ssh -G if -r provides port
-    if port is not None:
-        return host, None, None, port
 
     remote_host = None
     proxy_host = None
@@ -85,8 +81,15 @@ def parse_hostname(remotename, ssh_cmd=None):
 
     try:
         remote_ssh, jump_ssh = ssh_config_commands(ssh_cmd)
+        # Give ssh the same user and port as connect() does: a Match block
+        # can depend on the user, and a host given with a port can still be
+        # an alias or have a ProxyJump.
+        args = remote_ssh + ['-G']
+        if port is not None:
+            args += ['-p', str(port)]
+        args += ["{}@{}".format(username, host) if username else host]
         result = ssubprocess.run(
-            remote_ssh + ['-G', host],
+            args,
             capture_output=True, text=True, timeout=2)
         if result.returncode == 0:
             for line in result.stdout.split('\n'):
