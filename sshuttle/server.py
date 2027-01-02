@@ -268,6 +268,7 @@ class DnsProxy(Handler):
             _, e = sys.exc_info()[:2]
             self.socks.remove(sock)
             del self.peers[sock]
+            close_later(sock)
 
             if e.args[0] in ssnet.NET_ERRS:
                 # might have been spurious; try again.

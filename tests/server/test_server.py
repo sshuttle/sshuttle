@@ -140,6 +140,27 @@ def test_dnsproxy_tries_another_nameserver_when_one_is_unreachable():
     assert set(h.peers) == {unreachable, reachable}
 
 
+def test_dnsproxy_callback_closes_socket_on_recv_error():
+    """Deleting a failed socket from self.peers prevents dispose() from
+    closing it, so callback() must close it itself."""
+    for err in (errno.ECONNREFUSED, errno.EINVAL):
+        sock = Mock()
+        sock.recv.side_effect = OSError(err, os.strerror(err))
+        h = sshuttle.server.DnsProxy.__new__(sshuttle.server.DnsProxy)
+        h.peers = {sock: 'nameserver'}
+        h.socks = [sock]
+        h.try_send = Mock()
+        with patch('sshuttle.server.close_later') as mock_close:
+            h.callback(sock)
+        assert sock not in h.socks
+        assert sock not in h.peers
+        mock_close.assert_called_once_with(sock)
+        if err == errno.ECONNREFUSED:
+            h.try_send.assert_called_once()
+        else:
+            h.try_send.assert_not_called()
+
+
 def test_dnsproxy_gives_up_when_the_nameserver_stays_unreachable():
     sock = Mock()
     sock.connect.side_effect = OSError(
